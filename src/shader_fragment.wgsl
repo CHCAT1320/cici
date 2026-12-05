@@ -1,6 +1,6 @@
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
-    let ndc = input.pos.xy / input.pos.w;
+    let ndc = input.ndc;
     if (ndc.x < input.clip.x || ndc.x > input.clip.z || ndc.y < input.clip.y || ndc.y > input.clip.w) {
         discard;
     }

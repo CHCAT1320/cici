@@ -39,7 +39,7 @@ struct VsOut {
     @location(8) @interpolate(flat) tri1: vec2<f32>,
     @location(9) @interpolate(flat) tri2: vec2<f32>,
     @location(10) @interpolate(flat) clip: vec4<f32>,
-    @location(11) @interpolate(flat) depth: f32,
+    @location(11) @interpolate(linear) ndc: vec2<f32>,
     @location(12) @interpolate(flat) tri_uv0: vec2<f32>,
     @location(13) @interpolate(flat) tri_uv1: vec2<f32>,
     @location(14) @interpolate(flat) tri_uv2: vec2<f32>,
@@ -80,6 +80,7 @@ fn vs_main(input: VsIn) -> VsOut {
         input.depth,
         1.0,
     );
+    output.ndc = output.pos.xy / output.pos.w;
     output.uv = mix(input.uv0, input.uv1, c);
     output.color = input.color;
     output.local = local;
@@ -91,7 +92,6 @@ fn vs_main(input: VsIn) -> VsOut {
     output.tri1 = input.uv1;
     output.tri2 = vec2<f32>(input.radius, input.border);
     output.clip = input.clip;
-    output.depth = input.depth;
     output.tri_uv0 = input.tri_uv0;
     output.tri_uv1 = input.tri_uv1;
     output.tri_uv2 = input.tri_uv2;

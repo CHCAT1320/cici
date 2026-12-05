@@ -34,13 +34,25 @@ struct VsOut {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) @interpolate(flat) clip: vec4<f32>,
+    @location(3) @interpolate(linear) ndc: vec2<f32>,
 };
+
+fn corner(vi: u32) -> vec2<f32> {
+    switch vi {
+        case 0u: { return vec2<f32>(0.0, 0.0); }
+        case 1u: { return vec2<f32>(1.0, 0.0); }
+        case 2u: { return vec2<f32>(1.0, 1.0); }
+        case 3u: { return vec2<f32>(0.0, 0.0); }
+        case 4u: { return vec2<f32>(1.0, 1.0); }
+        case 5u: { return vec2<f32>(0.0, 1.0); }
+        default: { return vec2<f32>(0.0, 0.0); }
+    }
+}
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32, input: VsIn) -> VsOut {
-    let x = select(-1.0, 1.0, (index & 1u) == 1u);
-    let y = select(-1.0, 1.0, (index & 2u) == 2u);
-    let local = vec2<f32>(x, y) * input.size * 0.5;
+    let c = corner(index);
+    let local = (c - vec2<f32>(0.5, 0.5)) * input.size;
     var world = input.center;
     if (input.rotation != 0.0) {
         let cs = cos(input.rotation);
@@ -57,15 +69,16 @@ fn vs_main(@builtin(vertex_index) index: u32, input: VsIn) -> VsOut {
         0.0,
         1.0,
     );
-    output.uv = mix(input.uv0, input.uv1, vec2<f32>(x * 0.5 + 0.5, y * 0.5 + 0.5));
+    output.uv = mix(input.uv0, input.uv1, c);
     output.color = input.color;
     output.clip = input.clip;
+    output.ndc = output.pos.xy / output.pos.w;
     return output;
 }
 
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
-    let ndc = input.pos.xy / input.pos.w;
+    let ndc = input.ndc;
     if (ndc.x < input.clip.x || ndc.x > input.clip.z || ndc.y < input.clip.y || ndc.y > input.clip.w) {
         discard;
     }
