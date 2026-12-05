@@ -12,6 +12,7 @@ cargo run --example audio
 cargo run --example features
 cargo run --example three_d
 cargo run --example async_main
+cargo run --example snake
 ```
 
 | 示例 | 展示内容 |
@@ -25,6 +26,7 @@ cargo run --example async_main
 | `features` | Image、纹理过滤、翻转/轴心、椭圆/弧、裁剪、UI、RenderTarget |
 | `three_d` | Camera3D、立方体、球体、平面、3D 线段 |
 | `async_main` | `#[cici::main]` + `next_frame().await` |
+| `snake` | 完整贪吃蛇：网格、食物、碰撞、计分、暂停与重开 |
 
 ## shapes
 

@@ -53,6 +53,10 @@ path = "examples/three_d.rs"
 name = "async_main"
 path = "examples/async_main.rs"
 
+[[example]]
+name = "snake"
+path = "examples/snake.rs"
+
 [dependencies]
 wgpu = { version = "30.0.1", features = ["webgl"] }
 winit = { version = "0.30.13", features = ["android-native-activity"] }
