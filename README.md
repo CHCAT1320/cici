@@ -194,6 +194,6 @@ cargo doc --open
 
 ## 许可证
 
-本项目采用 **MIT OR Apache-2.0** 双许可证。
+本项目采用 **MIT OR Apache-2.0** 双许可证，详见 [LICENSE-MIT](LICENSE-MIT) 与 [LICENSE-APACHE](LICENSE-APACHE)。
 
 音频后端 [sasa](https://github.com/Mivik/sasa) 使用其上游许可证；将其用于商业项目前，请确认上游项目的许可条款。
