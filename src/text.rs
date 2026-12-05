@@ -215,11 +215,17 @@ impl Font {
                                 gx + g.width * aspect * 0.5 - x,
                                 gy + g.height * 0.5 - y,
                             );
-                            let cs = rotation.cos();
-                            let sn = rotation.sin();
-                            let rotated =
-                                Vec2::new(local.x * cs - local.y * sn, local.x * sn + local.y * cs);
-                            let center = view.point(Vec2::new(x, y) + rotated);
+                            let center = if rotation == 0.0 {
+                                view.point(Vec2::new(x, y) + local)
+                            } else {
+                                let cs = rotation.cos();
+                                let sn = rotation.sin();
+                                let rotated = Vec2::new(
+                                    local.x * cs - local.y * sn,
+                                    local.x * sn + local.y * cs,
+                                );
+                                view.point(Vec2::new(x, y) + rotated)
+                            };
                             let glyph_size = view.size(Vec2::new(g.width * aspect, g.height));
                             renderer.push(
                                 &g.texture,
@@ -235,11 +241,9 @@ impl Font {
                                     rotation: rotation + view.rotation,
                                     clip,
                                     depth,
-                                    _pad: [0.0; 3],
                                     tri_uv0: [0.0, 0.0],
                                     tri_uv1: [0.0, 0.0],
                                     tri_uv2: [0.0, 0.0],
-                                    _pad2: [0.0; 2],
                                 },
                             );
                         }

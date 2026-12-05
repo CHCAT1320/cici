@@ -12,7 +12,7 @@ use crate::{msg, Result};
 const SHADER_COMMON: &str = include_str!("shader_common.wgsl");
 const SHADER_FRAGMENT: &str = include_str!("shader_fragment.wgsl");
 const MATERIAL_UNIFORM_BYTES: u64 = 256;
-const INSTANCE_BYTES: u64 = 128;
+const INSTANCE_BYTES: u64 = 108;
 
 pub(crate) const KIND_TEXTURE: f32 = 0.0;
 pub(crate) const KIND_ROUND_RECT: f32 = 1.0;
@@ -43,11 +43,9 @@ pub(crate) struct Instance {
     pub rotation: f32,
     pub clip: [f32; 4],
     pub depth: f32,
-    pub _pad: [f32; 3],
     pub tri_uv0: [f32; 2],
     pub tri_uv1: [f32; 2],
     pub tri_uv2: [f32; 2],
-    pub _pad2: [f32; 2],
 }
 
 pub(crate) struct GpuTexture {

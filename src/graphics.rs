@@ -71,6 +71,7 @@ pub struct Graphics {
     time: Time,
     camera: Option<Camera2D>,
     camera3d: Option<Camera3D>,
+    view: ViewTransform,
     screen_w: f32,
     screen_h: f32,
     dpi: f32,
@@ -127,6 +128,7 @@ impl Graphics {
             time: Time::default(),
             camera: None,
             camera3d: None,
+            view: ViewTransform::IDENTITY,
             screen_w,
             screen_h,
             dpi,
@@ -182,6 +184,7 @@ impl Graphics {
         self.screen_w = width.max(1) as f32 / dpi;
         self.screen_h = height.max(1) as f32 / dpi;
         self.renderer.resize(width, height);
+        self.update_view();
     }
 
     pub fn set_pixel_perfect(&mut self, enabled: bool) {
@@ -218,7 +221,11 @@ impl Graphics {
     }
 
     fn view_transform(&self) -> ViewTransform {
-        match &self.camera {
+        self.view
+    }
+
+    fn update_view(&mut self) {
+        self.view = match &self.camera {
             None => ViewTransform::IDENTITY,
             Some(camera) => {
                 let center = Vec2::new(self.screen_w * 0.5, self.screen_h * 0.5);
@@ -229,7 +236,7 @@ impl Graphics {
                     offset,
                 }
             }
-        }
+        };
     }
 
     fn push_quad(
@@ -255,11 +262,9 @@ impl Graphics {
             rotation: rotation + view.rotation,
             clip: self.clip,
             depth: self.depth,
-            _pad: [0.0; 3],
             tri_uv0: [0.0, 0.0],
             tri_uv1: [0.0, 0.0],
             tri_uv2: [0.0, 0.0],
-            _pad2: [0.0; 2],
         });
     }
 
@@ -351,11 +356,13 @@ impl Graphics {
         self.camera = Some(camera);
         self.camera3d = None;
         self.depth = 0.0;
+        self.update_view();
     }
 
     pub fn set_camera_3d(&mut self, camera: Camera3D) {
         self.camera3d = Some(camera);
         self.camera = None;
+        self.update_view();
     }
 
     pub fn camera_3d(&self) -> Option<&Camera3D> {
@@ -367,6 +374,7 @@ impl Graphics {
         self.camera = None;
         self.camera3d = None;
         self.depth = 0.0;
+        self.update_view();
     }
 
     pub fn camera(&self) -> Option<&Camera2D> {
@@ -825,11 +833,9 @@ impl Graphics {
             rotation: 0.0,
             clip: self.clip,
             depth: self.depth,
-            _pad: [0.0; 3],
             tri_uv0: [0.0, 0.0],
             tri_uv1: [0.0, 0.0],
             tri_uv2: [0.0, 0.0],
-            _pad2: [0.0; 2],
         });
     }
 
@@ -885,11 +891,9 @@ impl Graphics {
                 rotation: 0.0,
                 clip: self.clip,
                 depth: depth.clamp(0.0, 1.0),
-                _pad: [0.0; 3],
                 tri_uv0: uv0.to_array(),
                 tri_uv1: uv1.to_array(),
                 tri_uv2: uv2.to_array(),
-                _pad2: [0.0; 2],
             },
         );
     }
@@ -1410,11 +1414,9 @@ impl Graphics {
                 rotation: 0.0,
                 clip: [-1.0, -1.0, 1.0, 1.0],
                 depth: 0.0,
-                _pad: [0.0; 3],
                 tri_uv0: [0.0, 0.0],
                 tri_uv1: [0.0, 0.0],
                 tri_uv2: [0.0, 0.0],
-                _pad2: [0.0; 2],
             },
         );
         Ok(image)
@@ -1537,11 +1539,16 @@ impl Graphics {
 
         let local_center = Vec2::new(size.x * 0.5, size.y * 0.5);
         let pivot = pivot.unwrap_or(local_center);
-        let offset = local_center - pivot;
-        let cs = rotation.cos();
-        let sn = rotation.sin();
-        let rotated = Vec2::new(offset.x * cs - offset.y * sn, offset.x * sn + offset.y * cs);
-        let center_world = pos + pivot + rotated;
+        let center_world = if rotation == 0.0 {
+            pos + local_center
+        } else {
+            let offset = local_center - pivot;
+            let cs = rotation.cos();
+            let sn = rotation.sin();
+            let rotated =
+                Vec2::new(offset.x * cs - offset.y * sn, offset.x * sn + offset.y * cs);
+            pos + pivot + rotated
+        };
 
         let view = self.view_transform();
         let center = view.point(center_world);
@@ -1560,11 +1567,9 @@ impl Graphics {
                 rotation: rotation + view.rotation,
                 clip: self.clip,
                 depth: self.depth,
-                _pad: [0.0; 3],
                 tri_uv0: [0.0, 0.0],
                 tri_uv1: [0.0, 0.0],
                 tri_uv2: [0.0, 0.0],
-                _pad2: [0.0; 2],
             },
         );
     }
