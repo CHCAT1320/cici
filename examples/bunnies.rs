@@ -21,8 +21,8 @@ fn ellipse(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
     ((1.0 - d) / 0.18).clamp(0.0, 1.0)
 }
 
-fn make_sprite(g: &mut Graphics) -> Texture2D {
-    g.generate_texture(32, 32, |x, y| {
+fn make_sprite() -> Texture2D {
+    generate_texture(32, 32, |x, y| {
         let px = x as f32 + 0.5;
         let py = y as f32 + 0.5;
         let body = ellipse(px, py, 16.0, 20.0, 10.0, 8.5);
@@ -31,9 +31,9 @@ fn make_sprite(g: &mut Graphics) -> Texture2D {
         let ear_right = ellipse(px, py, 20.0, 6.0, 2.4, 6.0);
         let alpha = body.max(head).max(ear_left).max(ear_right);
         if alpha <= 0.0 {
-            Color::TRANSPARENT
+            TRANSPARENT
         } else {
-            Color::WHITE.with_alpha(alpha)
+            WHITE.with_alpha(alpha)
         }
     })
 }
@@ -41,13 +41,13 @@ fn make_sprite(g: &mut Graphics) -> Texture2D {
 fn main() {
     let mut seed = 0x9e37_79b9u32;
     let palette = [
-        Color::SKYBLUE,
-        Color::PINK,
-        Color::LIME,
-        Color::GOLD,
-        Color::ORANGE,
-        Color::VIOLET,
-        Color::CYAN,
+        SKYBLUE,
+        PINK,
+        LIME,
+        GOLD,
+        ORANGE,
+        VIOLET,
+        CYAN,
     ];
 
     let sprites: Vec<Sprite> = (0..COUNT)
@@ -64,18 +64,18 @@ fn main() {
         .with_size(1000, 700)
         .with_max_instances(COUNT + 4096);
 
-    cici::run_state(
+    cici::run_state_with(
         config,
         (sprites, None::<Texture2D>),
-        |(sprites, texture), g| {
-            let w = g.screen_width();
-            let h = g.screen_height();
-            let dt = g.dt().min(0.05);
+        |(sprites, texture)| {
+            let w = screen_width();
+            let h = screen_height();
+            let dt = dt().min(0.05);
 
-            g.clear(Color::from_hex(0x080c14));
+            clear(hex(0x080c14));
 
             if texture.is_none() {
-                *texture = Some(make_sprite(g));
+                *texture = Some(make_sprite());
             }
             let tex = texture.as_ref().unwrap();
 
@@ -94,7 +94,7 @@ fn main() {
                 }
 
                 let size = 32.0 * sprite.scale;
-                g.draw_texture_ex(
+                draw_texture_ex(
                     &tex,
                     sprite.pos.x,
                     sprite.pos.y,
@@ -105,12 +105,12 @@ fn main() {
                 );
             }
 
-            let fps = g.fps();
+            let fps = fps();
             let header = format!("{COUNT} bunnies - one batched instanced draw call");
             let stats = format!("{fps:.0} fps");
-            g.draw_rectangle(0.0, 0.0, 620.0, 100.0, Color::BLACK.with_alpha(0.55));
-            g.draw_text(&header, 24.0, 20.0, 30.0, Color::WHITE);
-            g.draw_text(&stats, 24.0, 60.0, 22.0, Color::from_hex(0x9fe870));
+            draw_rectangle(0.0, 0.0, 620.0, 100.0, BLACK.with_alpha(0.55));
+            draw_text(&header, 24.0, 20.0, 30.0, WHITE);
+            draw_text(&stats, 24.0, 60.0, 22.0, hex(0x9fe870));
         },
     );
 }

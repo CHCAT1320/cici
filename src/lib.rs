@@ -15,18 +15,28 @@
 //! use cici::*;
 //!
 //! fn main() {
-//!     cici::run(Config::default(), |g| {
-//!         g.clear(Color::from_hex(0x101820));
+//!     cici::run(|| {
+//!         clear_background(hex(0x101820));
 //!
-//!         let t = g.elapsed();
-//!         let x = g.screen_width() * 0.5 + t.cos() * 160.0;
-//!         let y = g.screen_height() * 0.5 + t.sin() * 100.0;
+//!         let t = elapsed();
+//!         let x = screen_width() * 0.5 + t.cos() * 160.0;
+//!         let y = screen_height() * 0.5 + t.sin() * 100.0;
 //!
-//!         g.draw_circle(x, y, 48.0, Color::ORANGE);
-//!         g.draw_text("Hello, cici!", 24.0, 64.0, 48.0, Color::WHITE);
+//!         draw_circle(x, y, 48.0, ORANGE);
+//!         draw_text("Hello, cici!", 24.0, 64.0, 48.0, WHITE);
 //!     });
 //! }
 //! ```
+//!
+//! [`run`] uses [`Config::default`]. Use [`run_with`] / [`run_state_with`]
+//! when you need a custom title, size, backend or instance budget.
+//!
+//! Drawing inside `run` / `run_with` / `run_state` / `run_state_with` uses
+//! free functions such as [`draw_rectangle`], [`draw_circle`], [`draw_text`],
+//! [`screen_width`] and [`is_key_down`]. When you need the full [`Graphics`]
+//! API (for example audio, textures or custom fonts), use [`run_graphics`] /
+//! [`run_graphics_with`] / [`run_state_graphics`] /
+//! [`run_state_graphics_with`].
 //!
 //! ## Audio
 //!
@@ -43,6 +53,11 @@
 //! `Config::default().with_backend(Backend::Vulkan)` or
 //! `Backend::OpenGl`, or override it at runtime with the `CICI_BACKEND`
 //! environment variable (`auto`, `vulkan`, `opengl`, `dx12`, `metal`).
+//!
+//! Anti-aliasing is configurable with
+//! `Config::default().with_antialiasing(AntiAliasing::Msaa4)`; the variants
+//! are [`AntiAliasing::None`], [`AntiAliasing::Sdf`] (default) and
+//! [`AntiAliasing::Msaa4`].
 //!
 //! ## Web / WebGPU
 //!
@@ -80,6 +95,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod app;
+mod api;
 mod audio;
 mod camera;
 mod color;
@@ -96,21 +112,29 @@ mod texture;
 mod web;
 
 #[cfg(not(target_family = "wasm"))]
-pub use app::{run, run_state};
+pub use app::{
+    run, run_graphics, run_graphics_with, run_state, run_state_graphics,
+    run_state_graphics_with, run_state_with, run_with,
+};
 #[cfg(target_os = "android")]
-pub use app::{run_android, run_state_android};
+pub use app::{run_android, run_android_graphics, run_state_android, run_state_android_graphics};
+pub use api::*;
 pub use audio::{Audio, Music, MusicParams, Sound};
 pub use camera::Camera2D;
 pub use color::*;
-pub use config::{Backend, Config};
+pub use config::{AntiAliasing, Backend, Config};
 pub use graphics::{Graphics, TextMeasure, TextParams, Time};
 pub use input::{InputState, Key, MouseButton};
 pub use math::{vec2, Rect, Vec2};
 pub use text::FontId;
 pub use texture::Texture2D;
 #[cfg(target_family = "wasm")]
-pub use web::{run, run_state};
+pub use web::{
+    run, run_graphics, run_graphics_with, run_state, run_state_graphics,
+    run_state_graphics_with, run_state_with, run_with,
+};
 pub use wgpu;
+pub use winit;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync + 'static>;
 pub type Result<T> = std::result::Result<T, Error>;

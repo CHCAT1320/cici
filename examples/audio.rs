@@ -80,10 +80,10 @@ fn main() {
         .with_title("cici :: audio")
         .with_size(900, 620);
 
-    cici::run_state(config, state, move |state, g| {
+    cici::run_state_with(config, state, move |state| {
         if !state.loaded {
             state.loaded = true;
-            match g.load_sound_from_bytes(&beep) {
+            match load_sound_from_bytes(&beep) {
                 Ok(sound) => state.sound = Some(sound),
                 Err(err) => state.status = format!("sound: {err}"),
             }
@@ -91,18 +91,18 @@ fn main() {
                 loop_mix_time: 0.1,
                 ..Default::default()
             };
-            match g.load_music_from_bytes_with(&music, params) {
+            match load_music_from_bytes_with(&music, params) {
                 Ok(track) => state.music = Some(track),
                 Err(err) => state.status = format!("music: {err}"),
             }
         }
 
-        if g.is_key_pressed(Key::Space) {
+        if is_key_pressed(Key::Space) {
             if let Some(sound) = &mut state.sound {
                 let _ = sound.play_volume(0.7);
             }
         }
-        if g.is_key_pressed(Key::M) {
+        if is_key_pressed(Key::M) {
             if let Some(track) = &mut state.music {
                 let _ = if track.is_paused() {
                     track.play()
@@ -112,40 +112,40 @@ fn main() {
             }
         }
 
-        let latency = g.audio().map(|audio| audio.latency()).unwrap_or(-1.0);
+        let latency = with_audio(|audio| audio.latency()).unwrap_or(-1.0);
         let music_state = match &mut state.music {
             Some(track) => Some((track.position(), track.is_paused(), track.length())),
             None => None,
         };
 
-        let width = g.screen_width();
-        let height = g.screen_height();
-        let pulse = 0.5 + 0.5 * (g.elapsed() * 3.0).sin();
+        let width = screen_width();
+        let height = screen_height();
+        let pulse = 0.5 + 0.5 * (elapsed() * 3.0).sin();
 
-        g.clear(Color::from_hex(0x0a0f18));
-        g.draw_rectangle(0.0, 0.0, width, 130.0, Color::from_hex(0x111a29));
-        g.draw_text("cici :: audio (sasa)", 28.0, 22.0, 40.0, Color::WHITE);
-        g.draw_text(
+        clear(hex(0x0a0f18));
+        draw_rectangle(0.0, 0.0, width, 130.0, hex(0x111a29));
+        draw_text("cici :: audio (sasa)", 28.0, 22.0, 40.0, WHITE);
+        draw_text(
             "Space: beep        M: play / pause music",
             30.0,
             82.0,
             20.0,
-            Color::LIGHTGRAY,
+            LIGHTGRAY,
         );
 
-        g.draw_circle(
+        draw_circle(
             width * 0.5,
             300.0,
             70.0 + pulse * 14.0,
-            Color::VIOLET.with_alpha(0.25),
+            VIOLET.with_alpha(0.25),
         );
-        g.draw_circle(width * 0.5, 300.0, 60.0, Color::from_hex(0x1b2540));
-        g.draw_circle_lines(
+        draw_circle(width * 0.5, 300.0, 60.0, hex(0x1b2540));
+        draw_circle_lines(
             width * 0.5,
             300.0,
             60.0,
             2.0,
-            Color::SKYBLUE.with_alpha(0.6),
+            SKYBLUE.with_alpha(0.6),
         );
 
         let sound_label = if state.sound.is_some() {
@@ -168,19 +168,19 @@ fn main() {
             "audio latency unknown".to_string()
         };
 
-        g.draw_text(sound_label, 30.0, 170.0, 24.0, Color::PINK);
-        g.draw_text(&music_label, 30.0, 206.0, 24.0, Color::LIME);
-        g.draw_text(&latency_label, 30.0, 242.0, 20.0, Color::SKYBLUE);
+        draw_text(sound_label, 30.0, 170.0, 24.0, PINK);
+        draw_text(&music_label, 30.0, 206.0, 24.0, LIME);
+        draw_text(&latency_label, 30.0, 242.0, 20.0, SKYBLUE);
         if !state.status.is_empty() {
-            g.draw_text(&state.status, 30.0, 276.0, 18.0, Color::RED);
+            draw_text(&state.status, 30.0, 276.0, 18.0, RED);
         }
 
-        g.draw_text(
+        draw_text(
             "WAV / MP3 / AAC / FLAC / OGG decoded by sasa + symphonia",
             30.0,
             height - 40.0,
             18.0,
-            Color::GRAY,
+            GRAY,
         );
     });
 }

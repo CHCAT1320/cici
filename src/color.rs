@@ -164,6 +164,36 @@ color_consts!(
     BEIGE
 );
 
+#[inline]
+pub fn rgb(r: f32, g: f32, b: f32) -> Color {
+    Color::rgb(r, g, b)
+}
+
+#[inline]
+pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
+    Color::new(r, g, b, a)
+}
+
+#[inline]
+pub fn rgb8(r: u8, g: u8, b: u8) -> Color {
+    Color::from_rgb8(r, g, b)
+}
+
+#[inline]
+pub fn rgba8(r: u8, g: u8, b: u8, a: u8) -> Color {
+    Color::from_rgba8(r, g, b, a)
+}
+
+#[inline]
+pub fn hex(value: u32) -> Color {
+    Color::from_hex(value)
+}
+
+#[inline]
+pub fn hexa(value: u32) -> Color {
+    Color::from_hexa(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

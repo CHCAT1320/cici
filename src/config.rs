@@ -1,6 +1,30 @@
 use crate::color::Color;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AntiAliasing {
+    /// Disable both SDF coverage smoothing and multisampling.
+    None,
+    /// Analytic coverage from the SDF shaders (default).
+    #[default]
+    Sdf,
+    /// SDF coverage plus a 4x multisampled render target.
+    Msaa4,
+}
+
+impl AntiAliasing {
+    pub fn sample_count(self) -> u32 {
+        match self {
+            AntiAliasing::Msaa4 => 4,
+            AntiAliasing::None | AntiAliasing::Sdf => 1,
+        }
+    }
+
+    pub fn sdf_enabled(self) -> bool {
+        !matches!(self, AntiAliasing::None)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Backend {
     #[default]
     Auto,
@@ -33,6 +57,7 @@ pub struct Config {
     pub backend: Backend,
     pub clear_color: Color,
     pub max_instances: usize,
+    pub anti_aliasing: AntiAliasing,
 }
 
 impl Default for Config {
@@ -47,6 +72,7 @@ impl Default for Config {
             backend: Backend::Auto,
             clear_color: Color::from_hex(0x1a1a24),
             max_instances: 65_536,
+            anti_aliasing: AntiAliasing::Sdf,
         }
     }
 }
@@ -99,6 +125,11 @@ impl Config {
 
     pub fn with_max_instances(mut self, max_instances: usize) -> Self {
         self.max_instances = max_instances.max(1024);
+        self
+    }
+
+    pub fn with_antialiasing(mut self, anti_aliasing: AntiAliasing) -> Self {
+        self.anti_aliasing = anti_aliasing;
         self
     }
 }

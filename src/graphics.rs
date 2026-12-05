@@ -58,6 +58,7 @@ pub struct Graphics {
     screen_h: f32,
     dpi: f32,
     clear_color: Color,
+    sdf_aa: bool,
     fonts: Vec<Font>,
     default_font: Option<FontId>,
     warned_no_font: bool,
@@ -101,6 +102,7 @@ impl Graphics {
             screen_h,
             dpi,
             clear_color: config.clear_color,
+            sdf_aa: config.anti_aliasing.sdf_enabled(),
             fonts,
             default_font,
             warned_no_font: false,
@@ -145,7 +147,12 @@ impl Graphics {
         Globals {
             row0: [2.0 / w, 0.0, -1.0, 0.0],
             row1: [0.0, -2.0 / h, 1.0, 0.0],
-            params: [if self.renderer.srgb() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            params: [
+                if self.renderer.srgb() { 1.0 } else { 0.0 },
+                if self.sdf_aa { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+            ],
         }
     }
 
@@ -190,6 +197,10 @@ impl Graphics {
 
     pub fn window(&self) -> &Window {
         &self.window
+    }
+
+    pub(crate) fn window_arc(&self) -> Arc<Window> {
+        self.window.clone()
     }
 
     pub fn set_title(&self, title: &str) {
@@ -671,6 +682,14 @@ impl Graphics {
             Some(data),
             "cici texture",
         ))
+    }
+
+    /// Wraps an existing wgpu texture so it can be drawn with `draw_texture`.
+    ///
+    /// The texture must be a filterable 2D color texture (for example
+    /// `Rgba8Unorm`) and must have `TEXTURE_BINDING` usage.
+    pub fn texture_from_wgpu(&mut self, texture: wgpu::Texture) -> Texture2D {
+        Texture2D(self.renderer.wrap_texture(texture))
     }
 
     pub fn generate_texture<F>(&mut self, width: u32, height: u32, mut pixel: F) -> Texture2D

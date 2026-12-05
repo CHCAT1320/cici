@@ -19,7 +19,38 @@ fn log(message: &str) {
     web_sys::console::error_1(&JsValue::from_str(message));
 }
 
-pub fn run<F>(config: Config, update: F)
+pub fn run<F>(update: F)
+where
+    F: FnMut() + 'static,
+{
+    run_with(Config::default(), update);
+}
+
+pub fn run_with<F>(config: Config, mut update: F)
+where
+    F: FnMut() + 'static,
+{
+    run_impl(config, move |gfx| {
+        let _guard = crate::api::enter(gfx);
+        update();
+    });
+}
+
+pub fn run_graphics<F>(update: F)
+where
+    F: FnMut(&mut Graphics) + 'static,
+{
+    run_graphics_with(Config::default(), update);
+}
+
+pub fn run_graphics_with<F>(config: Config, update: F)
+where
+    F: FnMut(&mut Graphics) + 'static,
+{
+    run_impl(config, update);
+}
+
+fn run_impl<F>(config: Config, update: F)
 where
     F: FnMut(&mut Graphics) + 'static,
 {
@@ -138,11 +169,36 @@ where
     });
 }
 
-pub fn run_state<S, F>(config: Config, state: S, mut update: F)
+pub fn run_state<S, F>(state: S, update: F)
+where
+    S: 'static,
+    F: FnMut(&mut S) + 'static,
+{
+    run_state_with(Config::default(), state, update);
+}
+
+pub fn run_state_with<S, F>(config: Config, state: S, mut update: F)
+where
+    S: 'static,
+    F: FnMut(&mut S) + 'static,
+{
+    let mut state = state;
+    run_with(config, move || update(&mut state));
+}
+
+pub fn run_state_graphics<S, F>(state: S, update: F)
+where
+    S: 'static,
+    F: FnMut(&mut S, &mut Graphics) + 'static,
+{
+    run_state_graphics_with(Config::default(), state, update);
+}
+
+pub fn run_state_graphics_with<S, F>(config: Config, state: S, mut update: F)
 where
     S: 'static,
     F: FnMut(&mut S, &mut Graphics) + 'static,
 {
     let mut state = state;
-    run(config, move |gfx| update(&mut state, gfx));
+    run_graphics_with(config, move |gfx| update(&mut state, gfx));
 }

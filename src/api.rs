@@ -1,0 +1,426 @@
+use std::cell::Cell;
+#[cfg(not(target_family = "wasm"))]
+use std::path::Path;
+use std::ptr;
+use std::sync::Arc;
+
+use winit::window::{Fullscreen, Window};
+
+use crate::audio::{Audio, Music, MusicParams, Sound};
+use crate::camera::Camera2D;
+use crate::color::Color;
+use crate::graphics::{Graphics, TextMeasure, TextParams};
+use crate::input::{Key, MouseButton};
+use crate::math::{Rect, Vec2};
+use crate::text::FontId;
+use crate::texture::Texture2D;
+
+thread_local! {
+    static CURRENT: Cell<*mut Graphics> = const { Cell::new(ptr::null_mut()) };
+}
+
+pub(crate) struct CurrentGuard;
+
+pub(crate) fn enter(graphics: &mut Graphics) -> CurrentGuard {
+    CURRENT.with(|slot| slot.set(graphics as *mut Graphics));
+    CurrentGuard
+}
+
+impl Drop for CurrentGuard {
+    fn drop(&mut self) {
+        CURRENT.with(|slot| slot.set(ptr::null_mut()));
+    }
+}
+
+#[inline]
+fn with<R>(fallback: R, f: impl FnOnce(&mut Graphics) -> R) -> R {
+    CURRENT.with(|slot| {
+        let ptr = slot.get();
+        if ptr.is_null() {
+            fallback
+        } else {
+            // SAFETY: the pointer is set only around a frame callback on this
+            // thread, and global helpers are only meant to be called from it.
+            unsafe { f(&mut *ptr) }
+        }
+    })
+}
+
+/// Runs `f` with the active [`Graphics`] while inside a frame callback.
+///
+/// Panics when called outside a frame; use [`with_graphics`] for a fallible
+/// variant.
+fn current<R>(f: impl FnOnce(&mut Graphics) -> R) -> R {
+    with_graphics(f).expect("[cici] global API called outside a cici frame")
+}
+
+fn result<T>(f: impl FnOnce(&mut Graphics) -> crate::Result<T>) -> crate::Result<T> {
+    with(
+        Err(crate::msg("[cici] global API called outside a cici frame")),
+        f,
+    )
+}
+
+/// Runs `f` with the active [`Graphics`] while inside a frame callback.
+///
+/// Returns `None` when called outside `run` / `run_with` / `run_state` /
+/// `run_state_with` or their Android counterparts. Use this escape hatch for
+/// advanced APIs that are not exposed as free functions.
+pub fn with_graphics<R>(f: impl FnOnce(&mut Graphics) -> R) -> Option<R> {
+    CURRENT.with(|slot| {
+        let ptr = slot.get();
+        if ptr.is_null() {
+            None
+        } else {
+            // SAFETY: see `with`.
+            Some(unsafe { f(&mut *ptr) })
+        }
+    })
+}
+
+pub fn screen_width() -> f32 {
+    with(0.0, |g| g.screen_width())
+}
+
+pub fn screen_height() -> f32 {
+    with(0.0, |g| g.screen_height())
+}
+
+pub fn screen_size() -> Vec2 {
+    with(Vec2::ZERO, |g| g.screen_size())
+}
+
+pub fn dpi_scale() -> f32 {
+    with(1.0, |g| g.dpi_scale())
+}
+
+pub fn set_title(title: &str) {
+    with((), |g| g.set_title(title));
+}
+
+pub fn dt() -> f32 {
+    with(0.0, |g| g.dt())
+}
+
+pub fn elapsed() -> f32 {
+    with(0.0, |g| g.elapsed())
+}
+
+pub fn time() -> f32 {
+    with(0.0, |g| g.time())
+}
+
+pub fn frame_count() -> u64 {
+    with(0, |g| g.frame_count())
+}
+
+pub fn fps() -> f32 {
+    with(0.0, |g| g.fps())
+}
+
+pub fn backend_name() -> &'static str {
+    with("", |g| g.backend_name())
+}
+
+pub fn adapter_name() -> String {
+    with(String::new(), |g| g.adapter_name().to_string())
+}
+
+pub fn clear(color: Color) {
+    with((), |g| g.clear(color));
+}
+
+pub fn clear_background(color: Color) {
+    with((), |g| g.clear_background(color));
+}
+
+pub fn set_camera(camera: Camera2D) {
+    with((), |g| g.set_camera(camera));
+}
+
+pub fn set_default_camera() {
+    with((), |g| g.set_default_camera());
+}
+
+pub fn camera() -> Option<Camera2D> {
+    with(None, |g| g.camera().copied())
+}
+
+pub fn mouse_position() -> Vec2 {
+    with(Vec2::ZERO, |g| g.mouse_position())
+}
+
+pub fn mouse_x() -> f32 {
+    with(0.0, |g| g.mouse_x())
+}
+
+pub fn mouse_y() -> f32 {
+    with(0.0, |g| g.mouse_y())
+}
+
+pub fn mouse_wheel() -> Vec2 {
+    with(Vec2::ZERO, |g| g.mouse_wheel())
+}
+
+pub fn is_key_down(key: Key) -> bool {
+    with(false, |g| g.is_key_down(key))
+}
+
+pub fn is_key_pressed(key: Key) -> bool {
+    with(false, |g| g.is_key_pressed(key))
+}
+
+pub fn is_key_released(key: Key) -> bool {
+    with(false, |g| g.is_key_released(key))
+}
+
+pub fn is_mouse_button_down(button: MouseButton) -> bool {
+    with(false, |g| g.is_mouse_button_down(button))
+}
+
+pub fn is_mouse_button_pressed(button: MouseButton) -> bool {
+    with(false, |g| g.is_mouse_button_pressed(button))
+}
+
+pub fn is_mouse_button_released(button: MouseButton) -> bool {
+    with(false, |g| g.is_mouse_button_released(button))
+}
+
+pub fn typed_text() -> String {
+    with(String::new(), |g| g.typed_text().to_string())
+}
+
+pub fn shift_down() -> bool {
+    with(false, |g| g.shift_down())
+}
+
+pub fn ctrl_down() -> bool {
+    with(false, |g| g.ctrl_down())
+}
+
+pub fn alt_down() -> bool {
+    with(false, |g| g.alt_down())
+}
+
+pub fn draw_rectangle(x: f32, y: f32, w: f32, h: f32, color: Color) {
+    with((), |g| g.draw_rectangle(x, y, w, h, color));
+}
+
+pub fn draw_rect(rect: Rect, color: Color) {
+    with((), |g| g.draw_rect(rect, color));
+}
+
+pub fn draw_rectangle_lines(x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) {
+    with((), |g| g.draw_rectangle_lines(x, y, w, h, thickness, color));
+}
+
+pub fn draw_rounded_rectangle(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    color: Color,
+) {
+    with((), |g| g.draw_rounded_rectangle(x, y, w, h, radius, color));
+}
+
+pub fn draw_rounded_rectangle_lines(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    thickness: f32,
+    color: Color,
+) {
+    with((), |g| {
+        g.draw_rounded_rectangle_lines(x, y, w, h, radius, thickness, color)
+    });
+}
+
+pub fn draw_rectangle_rotated(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rotation: f32,
+    color: Color,
+) {
+    with((), |g| g.draw_rectangle_rotated(x, y, w, h, rotation, color));
+}
+
+pub fn draw_rounded_rectangle_rotated(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    rotation: f32,
+    color: Color,
+) {
+    with((), |g| {
+        g.draw_rounded_rectangle_rotated(x, y, w, h, radius, rotation, color)
+    });
+}
+
+pub fn draw_circle(x: f32, y: f32, radius: f32, color: Color) {
+    with((), |g| g.draw_circle(x, y, radius, color));
+}
+
+pub fn draw_circle_lines(x: f32, y: f32, radius: f32, thickness: f32, color: Color) {
+    with((), |g| g.draw_circle_lines(x, y, radius, thickness, color));
+}
+
+pub fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
+    with((), |g| g.draw_line(x1, y1, x2, y2, thickness, color));
+}
+
+pub fn draw_triangle(a: Vec2, b: Vec2, c: Vec2, color: Color) {
+    with((), |g| g.draw_triangle(a, b, c, color));
+}
+
+pub fn draw_polygon(points: &[Vec2], color: Color) {
+    with((), |g| g.draw_polygon(points, color));
+}
+
+pub fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    with((), |g| g.draw_text(text, x, y, size, color));
+}
+
+pub fn draw_text_ex(text: &str, x: f32, y: f32, params: TextParams) {
+    with((), |g| g.draw_text_ex(text, x, y, params));
+}
+
+pub fn draw_texture(texture: &Texture2D, x: f32, y: f32, color: Color) {
+    with((), |g| g.draw_texture(texture, x, y, color));
+}
+
+pub fn draw_texture_ex(
+    texture: &Texture2D,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rotation: f32,
+    color: Color,
+) {
+    with((), |g| g.draw_texture_ex(texture, x, y, w, h, rotation, color));
+}
+
+pub fn draw_texture_rect(texture: &Texture2D, dest: Rect, source: Rect, color: Color) {
+    with((), |g| g.draw_texture_rect(texture, dest, source, color));
+}
+
+pub fn measure_text(text: &str, size: f32) -> TextMeasure {
+    with(TextMeasure::default(), |g| g.measure_text(text, size))
+}
+
+pub fn measure_text_ex(text: &str, size: f32, font: FontId) -> TextMeasure {
+    with(TextMeasure::default(), |g| g.measure_text_ex(text, size, font))
+}
+
+pub fn window() -> Arc<Window> {
+    current(|g| g.window_arc())
+}
+
+pub fn set_fullscreen(fullscreen: bool) {
+    current(|g| {
+        let target = if fullscreen {
+            Some(Fullscreen::Borderless(None))
+        } else {
+            None
+        };
+        g.window().set_fullscreen(target);
+    });
+}
+
+pub fn wgpu_device() -> wgpu::Device {
+    current(|g| g.wgpu_device().clone())
+}
+
+pub fn wgpu_queue() -> wgpu::Queue {
+    current(|g| g.wgpu_queue().clone())
+}
+
+pub fn surface_format() -> wgpu::TextureFormat {
+    current(|g| g.surface_format())
+}
+
+pub fn texture_from_wgpu(texture: wgpu::Texture) -> Texture2D {
+    current(|g| g.texture_from_wgpu(texture))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn load_texture(path: impl AsRef<Path>) -> crate::Result<Texture2D> {
+    result(|g| g.load_texture(path))
+}
+
+pub fn load_texture_from_bytes(bytes: &[u8]) -> crate::Result<Texture2D> {
+    result(|g| g.load_texture_from_bytes(bytes))
+}
+
+pub fn create_texture(width: u32, height: u32, data: &[u8]) -> Texture2D {
+    current(|g| g.create_texture(width, height, data))
+}
+
+pub fn generate_texture<F>(width: u32, height: u32, pixel: F) -> Texture2D
+where
+    F: FnMut(u32, u32) -> Color,
+{
+    current(|g| g.generate_texture(width, height, pixel))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn load_font(path: impl AsRef<Path>) -> crate::Result<FontId> {
+    result(|g| g.load_font(path))
+}
+
+pub fn load_font_from_bytes(bytes: Vec<u8>) -> crate::Result<FontId> {
+    result(|g| g.load_font_from_bytes(bytes))
+}
+
+pub fn set_default_font(font: FontId) {
+    with((), |g| g.set_default_font(font));
+}
+
+pub fn default_font() -> Option<FontId> {
+    with(None, |g| g.default_font())
+}
+
+pub fn with_audio<R>(f: impl FnOnce(&mut Audio) -> R) -> Option<R> {
+    with_graphics(|g| g.audio().map(f)).flatten()
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn load_sound(path: impl AsRef<Path>) -> crate::Result<Sound> {
+    result(|g| g.load_sound(path))
+}
+
+pub fn load_sound_from_bytes(bytes: &[u8]) -> crate::Result<Sound> {
+    result(|g| g.load_sound_from_bytes(bytes))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn load_music(path: impl AsRef<Path>) -> crate::Result<Music> {
+    result(|g| g.load_music(path))
+}
+
+pub fn load_music_from_bytes(bytes: &[u8]) -> crate::Result<Music> {
+    result(|g| g.load_music_from_bytes(bytes))
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn load_music_with(
+    path: impl AsRef<Path>,
+    params: MusicParams,
+) -> crate::Result<Music> {
+    result(|g| g.load_music_with(path, params))
+}
+
+pub fn load_music_from_bytes_with(
+    bytes: &[u8],
+    params: MusicParams,
+) -> crate::Result<Music> {
+    result(|g| g.load_music_from_bytes_with(bytes, params))
+}

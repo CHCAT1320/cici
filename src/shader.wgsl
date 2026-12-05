@@ -86,6 +86,9 @@ fn sd_round_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
 }
 
 fn fill_coverage(d: f32) -> f32 {
+    if (g.params.y < 0.5) {
+        return select(1.0, 0.0, d > 0.0);
+    }
     let w = max(fwidth(d), 0.0005);
     return 1.0 - smoothstep(-w, w, d);
 }
@@ -93,6 +96,9 @@ fn fill_coverage(d: f32) -> f32 {
 fn stroke_coverage(d: f32, border: f32) -> f32 {
     let w = max(fwidth(d), 0.0005);
     let e = abs(d + border * 0.5) - border * 0.5;
+    if (g.params.y < 0.5) {
+        return select(1.0, 0.0, e > 0.0);
+    }
     return 1.0 - smoothstep(-w, w, e);
 }
 
@@ -150,8 +156,12 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
             min(cross2(b - a, p - a), cross2(c - b, p - b)),
             cross2(a - c, p - c),
         );
-        let w = max(fwidth(d), 0.0005);
-        rgba.a = rgba.a * smoothstep(-w, w, d);
+        if (g.params.y < 0.5) {
+            rgba.a = rgba.a * select(0.0, 1.0, d > 0.0);
+        } else {
+            let w = max(fwidth(d), 0.0005);
+            rgba.a = rgba.a * smoothstep(-w, w, d);
+        }
     }
 
     if (rgba.a <= 0.001) {

@@ -46,6 +46,10 @@ pub(crate) struct GpuTexture {
 }
 
 impl GpuTexture {
+    pub(crate) fn wgpu_texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
     pub(crate) fn upload(&self, queue: &wgpu::Queue, x: u32, y: u32, w: u32, h: u32, data: &[u8]) {
         if w == 0 || h == 0 {
             return;
@@ -95,6 +99,8 @@ pub(crate) struct Renderer {
     white: Arc<GpuTexture>,
     next_texture_id: u64,
     srgb: bool,
+    sample_count: u32,
+    msaa_view: Option<wgpu::TextureView>,
     pub adapter_info: wgpu::AdapterInfo,
 }
 
@@ -177,6 +183,19 @@ impl Renderer {
         surface.configure(&device, &surface_config);
 
         let srgb = surface_config.format.is_srgb();
+
+        let sample_count = config.anti_aliasing.sample_count();
+        let msaa_view = if sample_count > 1 {
+            Some(create_msaa_view(
+                &device,
+                width,
+                height,
+                surface_config.format,
+                sample_count,
+            ))
+        } else {
+            None
+        };
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cici bind group layout"),
@@ -262,7 +281,10 @@ impl Renderer {
                 conservative: false,
             },
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState {
+                count: sample_count,
+                ..Default::default()
+            },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_main"),
@@ -311,6 +333,8 @@ impl Renderer {
             white,
             next_texture_id: 1,
             srgb,
+            sample_count,
+            msaa_view,
             adapter_info,
         })
     }
@@ -362,6 +386,39 @@ impl Renderer {
             id,
             label,
         ))
+    }
+
+    pub(crate) fn wrap_texture(&mut self, texture: wgpu::Texture) -> Arc<GpuTexture> {
+        let width = texture.width();
+        let height = texture.height();
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let id = self.next_texture_id;
+        self.next_texture_id += 1;
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cici wrapped texture"),
+            layout: &self.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.globals_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        Arc::new(GpuTexture {
+            width,
+            height,
+            id,
+            bind_group,
+            texture,
+        })
     }
 
     pub(crate) fn upload_rgba(
@@ -444,6 +501,15 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        if self.sample_count > 1 {
+            self.msaa_view = Some(create_msaa_view(
+                &self.device,
+                width,
+                height,
+                self.config.format,
+                self.sample_count,
+            ));
+        }
     }
 
     fn reconfigure(&mut self) {
@@ -491,6 +557,16 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
 
+        let target_view = match &self.msaa_view {
+            Some(msaa) => msaa,
+            None => &view,
+        };
+        let resolve_target = if self.msaa_view.is_some() {
+            Some(&view)
+        } else {
+            None
+        };
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -499,9 +575,9 @@ impl Renderer {
 
         {
             let color_attachment = Some(wgpu::RenderPassColorAttachment {
-                view: &view,
+                view: target_view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
                         r: clear.r as f64,
@@ -577,8 +653,31 @@ fn choose_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
         .unwrap_or(caps.formats[0])
 }
 
-fn make_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
+fn create_msaa_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("cici msaa target"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn make_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {    device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cici instances"),
         size: capacity.max(1) as u64 * INSTANCE_BYTES,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,

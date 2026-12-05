@@ -30,6 +30,11 @@ impl Texture2D {
     pub fn id(&self) -> u64 {
         self.0.id
     }
+
+    #[inline]
+    pub fn wgpu_texture(&self) -> &wgpu::Texture {
+        self.0.wgpu_texture()
+    }
 }
 
 impl std::fmt::Debug for Texture2D {

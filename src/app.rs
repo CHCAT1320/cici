@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -12,7 +12,42 @@ use crate::events::handle_input;
 use crate::graphics::Graphics;
 
 #[cfg(not(target_os = "android"))]
-pub fn run<F>(config: Config, update: F)
+pub fn run<F>(update: F)
+where
+    F: FnMut() + 'static,
+{
+    run_with(Config::default(), update);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_with<F>(config: Config, mut update: F)
+where
+    F: FnMut() + 'static,
+{
+    run_impl(config, move |gfx| {
+        let _guard = crate::api::enter(gfx);
+        update();
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_graphics<F>(update: F)
+where
+    F: FnMut(&mut Graphics) + 'static,
+{
+    run_graphics_with(Config::default(), update);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run_graphics_with<F>(config: Config, update: F)
+where
+    F: FnMut(&mut Graphics) + 'static,
+{
+    run_impl(config, update);
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_impl<F>(config: Config, update: F)
 where
     F: FnMut(&mut Graphics) + 'static,
 {
@@ -27,15 +62,53 @@ where
 }
 
 #[cfg(target_os = "android")]
-pub fn run<F>(_config: Config, _update: F)
+pub fn run<F>(_update: F)
 where
-    F: FnMut(&mut Graphics) + 'static,
+    F: FnMut() + 'static,
 {
     panic!("on Android use cici::run_android(config, android_app, update)");
 }
 
 #[cfg(target_os = "android")]
+pub fn run_with<F>(_config: Config, _update: F)
+where
+    F: FnMut() + 'static,
+{
+    panic!("on Android use cici::run_android(config, android_app, update)");
+}
+
+#[cfg(target_os = "android")]
+pub fn run_graphics<F>(_update: F)
+where
+    F: FnMut(&mut Graphics) + 'static,
+{
+    panic!("on Android use cici::run_android_graphics(config, android_app, update)");
+}
+
+#[cfg(target_os = "android")]
+pub fn run_graphics_with<F>(_config: Config, _update: F)
+where
+    F: FnMut(&mut Graphics) + 'static,
+{
+    panic!("on Android use cici::run_android_graphics(config, android_app, update)");
+}
+
+#[cfg(target_os = "android")]
 pub fn run_android<F>(
+    config: Config,
+    android_app: winit::platform::android::activity::AndroidApp,
+    mut update: F,
+) where
+    F: FnMut() + 'static,
+{
+    run_android_graphics(config, android_app, move |gfx| {
+        let _guard = crate::api::enter(gfx);
+        update();
+    });
+}
+
+#[cfg(target_os = "android")]
+pub fn run_android_graphics<F>(
     config: Config,
     android_app: winit::platform::android::activity::AndroidApp,
     update: F,
@@ -78,13 +151,38 @@ where
     }
 }
 
-pub fn run_state<S, F>(config: Config, state: S, mut update: F)
+pub fn run_state<S, F>(state: S, update: F)
+where
+    S: 'static,
+    F: FnMut(&mut S) + 'static,
+{
+    run_state_with(Config::default(), state, update);
+}
+
+pub fn run_state_with<S, F>(config: Config, state: S, mut update: F)
+where
+    S: 'static,
+    F: FnMut(&mut S) + 'static,
+{
+    let mut state = state;
+    run_with(config, move || update(&mut state));
+}
+
+pub fn run_state_graphics<S, F>(state: S, update: F)
+where
+    S: 'static,
+    F: FnMut(&mut S, &mut Graphics) + 'static,
+{
+    run_state_graphics_with(Config::default(), state, update);
+}
+
+pub fn run_state_graphics_with<S, F>(config: Config, state: S, mut update: F)
 where
     S: 'static,
     F: FnMut(&mut S, &mut Graphics) + 'static,
 {
     let mut state = state;
-    run(config, move |gfx| update(&mut state, gfx));
+    run_graphics_with(config, move |gfx| update(&mut state, gfx));
 }
 
 #[cfg(target_os = "android")]
@@ -95,10 +193,24 @@ pub fn run_state_android<S, F>(
     mut update: F,
 ) where
     S: 'static,
+    F: FnMut(&mut S) + 'static,
+{
+    let mut state = state;
+    run_android(config, android_app, move || update(&mut state));
+}
+
+#[cfg(target_os = "android")]
+pub fn run_state_android_graphics<S, F>(
+    config: Config,
+    android_app: winit::platform::android::activity::AndroidApp,
+    state: S,
+    mut update: F,
+) where
+    S: 'static,
     F: FnMut(&mut S, &mut Graphics) + 'static,
 {
     let mut state = state;
-    run_android(config, android_app, move |gfx| update(&mut state, gfx));
+    run_android_graphics(config, android_app, move |gfx| update(&mut state, gfx));
 }
 
 struct App<F> {
@@ -115,18 +227,20 @@ impl<F> App<F>
 where
     F: FnMut(&mut Graphics) + 'static,
 {
+    fn hidden(&self) -> bool {
+        self.occluded
+            || self
+                .window
+                .as_ref()
+                .map(|window| {
+                    window.is_minimized().unwrap_or(false)
+                        || !window.is_visible().unwrap_or(true)
+                })
+                .unwrap_or(false)
+    }
+
     fn draw_frame(&mut self) {
         if self.gfx.is_none() {
-            return;
-        }
-
-        let minimized = self
-            .window
-            .as_ref()
-            .and_then(|window| window.is_minimized())
-            .unwrap_or(false);
-        if self.occluded || minimized {
-            self.last = Instant::now();
             return;
         }
 
@@ -147,8 +261,10 @@ where
             eprintln!("[cici] render error: {err}");
         }
 
-        if let Some(window) = &self.window {
-            window.request_redraw();
+        if !self.hidden() {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
         }
     }
 }
@@ -229,22 +345,17 @@ where
                 if let Some(gfx) = self.gfx.as_mut() {
                     gfx.resize(size.width, size.height);
                 }
-                if size.width > 0 && size.height > 0 {
-                    if let Some(window) = &self.window {
-                        window.request_redraw();
-                    }
+                if let Some(window) = &self.window {
+                    window.request_redraw();
                 }
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
-                if !occluded {
-                    if let Some(window) = &self.window {
-                        window.request_redraw();
-                    }
-                }
             }
             WindowEvent::RedrawRequested => {
-                self.draw_frame();
+                if !self.hidden() {
+                    self.draw_frame();
+                }
             }
             WindowEvent::Focused(focused) => {
                 if focused {
@@ -259,10 +370,17 @@ where
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        #[cfg(not(target_os = "windows"))]
-        if let Some(window) = &self.window {
-            window.request_redraw();
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.hidden() {
+            self.draw_frame();
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(16),
+            ));
+        } else {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 }
