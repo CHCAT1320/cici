@@ -185,6 +185,7 @@ impl Font {
         color: Color,
         view: ViewTransform,
         clip: [f32; 4],
+        depth: f32,
     ) {
         let px = size.max(1.0).round();
         let line_metrics = match self.data.horizontal_line_metrics(px) {
@@ -233,6 +234,12 @@ impl Font {
                                     border: 0.0,
                                     rotation: rotation + view.rotation,
                                     clip,
+                                    depth,
+                                    _pad: [0.0; 3],
+                                    tri_uv0: [0.0, 0.0],
+                                    tri_uv1: [0.0, 0.0],
+                                    tri_uv2: [0.0, 0.0],
+                                    _pad2: [0.0; 2],
                                 },
                             );
                         }

@@ -35,6 +35,7 @@ export default defineConfig({
           items: [
             { text: '渲染与绘制', link: '/guide/rendering' },
             { text: '纹理与图像', link: '/guide/textures' },
+            { text: 'Material', link: '/guide/material' },
             { text: '文本', link: '/guide/text' },
             { text: '输入', link: '/guide/input' },
             { text: '相机', link: '/guide/camera' },

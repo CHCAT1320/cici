@@ -243,6 +243,9 @@ pub struct InputState {
     alt: bool,
     super_key: bool,
     touches: Vec<Touch>,
+    last_pressed: Option<Key>,
+    dropped_files: Vec<std::path::PathBuf>,
+    hovered_file: Option<std::path::PathBuf>,
 }
 
 impl InputState {
@@ -257,6 +260,7 @@ impl InputState {
             }
             if self.keys_down.insert(key) && !repeat {
                 self.keys_pressed.insert(key);
+                self.last_pressed = Some(key);
             }
         } else {
             match key {
@@ -304,6 +308,14 @@ impl InputState {
         });
     }
 
+    pub(crate) fn push_dropped_file(&mut self, path: std::path::PathBuf) {
+        self.dropped_files.push(path);
+    }
+
+    pub(crate) fn set_hovered_file(&mut self, path: Option<std::path::PathBuf>) {
+        self.hovered_file = path;
+    }
+
     pub(crate) fn clear(&mut self) {
         self.keys_down.clear();
         self.keys_pressed.clear();
@@ -315,6 +327,7 @@ impl InputState {
         self.ctrl = false;
         self.alt = false;
         self.super_key = false;
+        self.last_pressed = None;
     }
 
     pub(crate) fn end_frame(&mut self) {
@@ -325,6 +338,7 @@ impl InputState {
         self.wheel = Vec2::ZERO;
         self.typed.clear();
         self.touches.clear();
+        self.dropped_files.clear();
     }
 
     #[inline]
@@ -406,6 +420,14 @@ impl InputState {
         self.keys_down.iter().copied()
     }
 
+    pub fn keys_pressed(&self) -> impl Iterator<Item = Key> + '_ {
+        self.keys_pressed.iter().copied()
+    }
+
+    pub fn last_key_pressed(&self) -> Option<Key> {
+        self.last_pressed
+    }
+
     pub fn touches(&self) -> &[Touch] {
         &self.touches
     }
@@ -416,5 +438,13 @@ impl InputState {
             .rev()
             .find(|touch| touch.id == id)
             .map(|touch| touch.position)
+    }
+
+    pub fn dropped_files(&self) -> &[std::path::PathBuf] {
+        &self.dropped_files
+    }
+
+    pub fn hovered_file(&self) -> Option<&std::path::Path> {
+        self.hovered_file.as_deref()
     }
 }

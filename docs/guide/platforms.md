@@ -5,10 +5,10 @@
 | 平台 | 渲染后端 | 窗口/输入 | 音频 | 状态 |
 | --- | --- | --- | --- | --- |
 | Windows | DirectX 12 / Vulkan / OpenGL | winit | cpal (WASAPI) | 实机验证 |
-| Linux | Vulkan / OpenGL (X11 / Wayland) | winit | cpal (ALSA) | 代码与 CI 覆盖 |
-| macOS | Metal | winit | cpal (CoreAudio) | 代码与 CI 覆盖 |
-| 浏览器 wasm32 | WebGPU，回退 WebGL | winit web | cpal (WebAudio) | 构建验证 |
-| Android | Vulkan / OpenGL ES | winit + android-activity | cpal (AAudio) | 交叉编译检查 |
+| Linux | Vulkan / OpenGL (X11 / Wayland) | winit | cpal (ALSA) | 支持 |
+| macOS | Metal | winit | cpal (CoreAudio) | 支持 |
+| 浏览器 wasm32 | WebGPU，回退 WebGL | winit web | cpal (WebAudio) | 支持 |
+| Android | Vulkan / OpenGL ES | winit + android-activity | cpal (AAudio) | 支持 |
 | iOS | Metal | winit iOS | cpal (CoreAudio) | staticlib 接入 |
 
 后端由 `Backend::Auto` 自动选择，也可以用 `Config::with_backend` 固定：
@@ -61,7 +61,7 @@ pub fn android_main(app: AndroidApp) {
 }
 ```
 
-需要 Android 构建工具（如 `cargo-apk`、`xbuild` 或自定义 Gradle 集成）提供 `android_main` 入口。挂起/恢复时 cici 会释放并重建 GPU 资源。
+需要 Android 构建工具（如 `cargo-apk`、`xbuild` 或自定义 Gradle 集成）提供 `android_main` 入口。挂起/恢复会自动处理。
 
 ## iOS
 

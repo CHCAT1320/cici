@@ -45,7 +45,7 @@ fn main() {
         }
 
         clear(hex(0x0a0f18));
-        set_camera(state.camera);
+        set_camera(state.camera.clone());
 
         for i in -20..=20 {
             let x = i as f32 * 100.0;
@@ -86,7 +86,7 @@ fn main() {
             BLACK.with_alpha(0.5),
         );
         draw_text("cici :: camera 2d", 24.0, 18.0, 32.0, WHITE);
-        let camera = state.camera;
+        let camera = state.camera.clone();
         let info = format!(
             "WASD / arrows pan   wheel zoom {:.2}x   Q / E rotate {:.2} rad",
             camera.zoom, camera.rotation

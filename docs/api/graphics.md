@@ -17,6 +17,12 @@
 | `set_cursor_visible(bool)` | `()` | 光标显示 |
 | `set_cursor_grab(bool)` | `()` | 锁定/释放鼠标 |
 | `set_window_icon(&Image)` | `Result<()>` | 设置图标 |
+| `set_min_inner_size(w, h)` / `set_max_inner_size(w, h)` | `()` | 尺寸限制 |
+| `set_resizable(bool)` / `set_decorations(bool)` / `set_always_on_top(bool)` | `()` | 窗口样式 |
+| `set_pixel_perfect(bool)` / `pixel_perfect()` | `()` / `bool` | 像素完美 |
+| `set_cursor_icon(CursorIcon)` | `()` | 光标图标 |
+| `current_monitor()` / `available_monitors()` | `Option` / `Vec` | 显示器 |
+| `dropped_files()` / `hovered_file()` | `Vec<PathBuf>` / `Option<PathBuf>` | 文件拖放 |
 | `request_quit()` / `quit_requested()` | `()` / `bool` | 请求退出 |
 | `set_pc_assets_folder(path)` | `()` | 资源根目录 |
 | `dt()` | `f32` | 本帧时间步长（秒） |
@@ -39,7 +45,6 @@
 
 | 方法 | 说明 |
 | --- | --- |
-| `input()` | `&InputState` |
 | `is_key_down(Key)` / `is_key_pressed(Key)` / `is_key_released(Key)` | 键盘 |
 | `is_mouse_button_down(MouseButton)` / `is_mouse_button_pressed(...)` / `is_mouse_button_released(...)` | 鼠标键 |
 | `mouse_position()` / `mouse_x()` / `mouse_y()` | 鼠标位置 |
@@ -48,6 +53,10 @@
 | `shift_down()` / `ctrl_down()` / `alt_down()` / `super_down()` | 修饰键 |
 | `touches()` | 本帧 `Vec<Touch>` |
 | `touch_position(id)` | `Option<Vec2>` |
+| `keys_down()` / `keys_pressed()` | 当前/本帧按键列表 |
+| `last_key_pressed()` | 最近按下的键 |
+| `with_input(f)` | 访问完整 `InputState` |
+| `draw_calls()` / `batch_count()` / `instance_count()` | 上一帧统计 |
 
 ## 形状
 
@@ -77,7 +86,7 @@
 
 | 方法 | 说明 |
 | --- | --- |
-| `set_scissor(x, y, w, h)` | 按实例裁剪，可与批处理共存 |
+| `set_scissor(x, y, w, h)` | 裁剪后续绘制，可与普通绘制共存 |
 | `clear_scissor()` | 取消裁剪 |
 | `set_viewport(x, y, w, h)` | 把整个画面缩放到视口 |
 | `clear_viewport()` | 恢复全屏投影 |
@@ -128,6 +137,7 @@
 | `load_music_with(path, MusicParams)` | 指定参数 |
 | `load_music_from_bytes(&[u8])` | 从内存加载音乐 |
 | `load_music_from_bytes_with(&[u8], MusicParams)` | 指定参数 |
+| `set_master_volume(f32)` / `master_volume()` | 总音量 |
 
 ## 3D
 
@@ -143,6 +153,16 @@
 | `draw_plane(center, size, color)` | XZ 平面 |
 | `load_model(path)` / `load_model_from_bytes(&[u8])` | OBJ 模型 |
 | `draw_model(&model, position, scale, color)` | 绘制模型 |
+| `draw_model_textured(&model, position, scale, &texture, color)` | UV 贴图模型 |
+
+## Material
+
+| 方法 | 说明 |
+| --- | --- |
+| `Material::new(fragment, &[u8])` | 创建自定义 fragment + uniform |
+| `Material::set_uniforms(&[u8])` | 更新 uniform（≤256 字节） |
+| `set_material(&Material)` / `clear_material()` | 后续绘制使用/退出材质 |
+| `material()` | 当前材质 |
 
 ## wgpu 互操作
 

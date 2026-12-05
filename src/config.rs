@@ -58,6 +58,7 @@ pub struct Config {
     pub clear_color: Color,
     pub max_instances: usize,
     pub anti_aliasing: AntiAliasing,
+    pub pixel_perfect: bool,
 }
 
 impl Default for Config {
@@ -73,6 +74,7 @@ impl Default for Config {
             clear_color: Color::from_hex(0x1a1a24),
             max_instances: 65_536,
             anti_aliasing: AntiAliasing::Sdf,
+            pixel_perfect: false,
         }
     }
 }
@@ -130,6 +132,11 @@ impl Config {
 
     pub fn with_antialiasing(mut self, anti_aliasing: AntiAliasing) -> Self {
         self.anti_aliasing = anti_aliasing;
+        self
+    }
+
+    pub fn with_pixel_perfect(mut self, pixel_perfect: bool) -> Self {
+        self.pixel_perfect = pixel_perfect;
         self
     }
 }

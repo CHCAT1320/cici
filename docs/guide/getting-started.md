@@ -3,7 +3,7 @@
 ## 环境要求
 
 - Rust **1.80+**（2021 edition）
-- Linux 需要安装窗口与音频的开发库：
+- Linux 需要安装窗口与音频运行库：
 
 ```bash
 sudo apt install pkg-config libxkbcommon-dev libwayland-dev libasound2-dev
@@ -13,14 +13,12 @@ Windows、macOS 无需额外系统库。
 
 ## 添加依赖
 
-cici 目前以源码/本地路径方式分发，在游戏项目的 `Cargo.toml` 中：
+在 `Cargo.toml` 中：
 
 ```toml
 [dependencies]
-cici = { path = "../cici-rust" }
+cici = "0.1"
 ```
-
-如果游戏与 cici 位于同一个 workspace，也可以使用 workspace 依赖。发布到 crates.io 后可直接写 `cici = "0.1"`。
 
 ## 最小示例
 
@@ -115,7 +113,8 @@ cici::run_with(config, || {
 | `with_backend` | 固定后端；默认 `Backend::Auto` |
 | `with_clear_color` | 每帧初始清屏色 |
 | `with_antialiasing` | `AntiAliasing::None` / `Sdf` / `Msaa4` |
-| `with_max_instances` | 实例缓冲上限，超出会自动扩容 |
+| `with_pixel_perfect` | 使用物理像素坐标 |
+| `with_max_instances` | 单帧绘制上限，超出会自动扩容 |
 
 原生平台还可以通过环境变量覆盖后端：
 
@@ -127,7 +126,7 @@ cargo run
 启动后会打印实际后端与适配器，例如：
 
 ```text
-[cici] backend=Vulkan adapter="NVIDIA GeForce RTX 5060 Laptop GPU" driver="NVIDIA"
+[cici] backend=Vulkan adapter="..." driver="..."
 ```
 
 ## 运行示例
@@ -150,20 +149,11 @@ cargo run --example audio
 | `bunnies` | 15000 个精灵的批处理性能演示 |
 | `audio` | sasa 音频：程序生成的 WAV、Sfx、Music、延迟显示 |
 
-## 项目结构
+## 接下来
 
-```text
-src/
-  app.rs        桌面与 Android 事件循环
-  web.rs        wasm32 / WebGPU 事件循环
-  graphics.rs   对外绘制、输入、相机、音频入口
-  renderer.rs   wgpu 设备、交换链、实例化管线
-  shader.wgsl   2D 图元与文字着色器
-  text.rs       fontdue 字形图集
-  audio.rs      sasa 音频封装
-  ...
-examples/       可直接运行的示例
-docs/           VitePress 文档
-```
-
-下一步：[渲染与绘制](/guide/rendering)。
+- [渲染与绘制](/guide/rendering)
+- [纹理与图像](/guide/textures)
+- [Material](/guide/material)
+- [即时 UI](/guide/ui)
+- [3D](/guide/3d)
+- [系统与进阶](/guide/advanced)

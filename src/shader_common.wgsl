@@ -20,6 +20,10 @@ struct VsIn {
     @location(7) border: f32,
     @location(8) rotation: f32,
     @location(9) clip: vec4<f32>,
+    @location(10) depth: f32,
+    @location(11) tri_uv0: vec2<f32>,
+    @location(12) tri_uv1: vec2<f32>,
+    @location(13) tri_uv2: vec2<f32>,
 };
 
 struct VsOut {
@@ -35,6 +39,10 @@ struct VsOut {
     @location(8) @interpolate(flat) tri1: vec2<f32>,
     @location(9) @interpolate(flat) tri2: vec2<f32>,
     @location(10) @interpolate(flat) clip: vec4<f32>,
+    @location(11) @interpolate(flat) depth: f32,
+    @location(12) @interpolate(flat) tri_uv0: vec2<f32>,
+    @location(13) @interpolate(flat) tri_uv1: vec2<f32>,
+    @location(14) @interpolate(flat) tri_uv2: vec2<f32>,
 };
 
 fn corner(vi: u32) -> vec2<f32> {
@@ -65,7 +73,7 @@ fn vs_main(input: VsIn) -> VsOut {
     output.pos = vec4<f32>(
         dot(g.row0.xy, world) + g.row0.z,
         dot(g.row1.xy, world) + g.row1.z,
-        0.0,
+        input.depth,
         1.0,
     );
     output.uv = mix(input.uv0, input.uv1, c);
@@ -79,6 +87,10 @@ fn vs_main(input: VsIn) -> VsOut {
     output.tri1 = input.uv1;
     output.tri2 = vec2<f32>(input.radius, input.border);
     output.clip = input.clip;
+    output.depth = input.depth;
+    output.tri_uv0 = input.tri_uv0;
+    output.tri_uv1 = input.tri_uv1;
+    output.tri_uv2 = input.tri_uv2;
     return output;
 }
 
@@ -113,77 +125,3 @@ fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 {
     return a.x * b.y - a.y * b.x;
 }
 
-@fragment
-fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
-    let ndc = input.pos.xy / input.pos.w;
-    if (ndc.x < input.clip.x || ndc.x > input.clip.z || ndc.y < input.clip.y || ndc.y > input.clip.w) {
-        discard;
-    }
-
-    var color = input.color;
-    if (g.params.x > 0.5) {
-        color = vec4<f32>(to_linear(color.rgb), color.a);
-    }
-
-    let sampled = textureSample(tex, samp, input.uv);
-    var rgba = sampled * color;
-
-    let half_size = input.size * 0.5;
-    if (input.kind > 0.5 && input.kind < 1.5) {
-        let d = sd_round_box(input.local, half_size, input.radius);
-        var a: f32;
-        if (input.border > 0.0) {
-            a = stroke_coverage(d, input.border);
-        } else {
-            a = fill_coverage(d);
-        }
-        rgba.a = rgba.a * a;
-    } else if (input.kind > 1.5 && input.kind < 2.5) {
-        let radius = min(half_size.x, half_size.y);
-        let d = length(input.local) - radius;
-        var a: f32;
-        if (input.border > 0.0) {
-            a = stroke_coverage(d, input.border);
-        } else {
-            a = fill_coverage(d);
-        }
-        rgba.a = rgba.a * a;
-    } else if (input.kind > 3.5 && input.kind < 4.5) {
-        let r = max(half_size, vec2<f32>(0.0001, 0.0001));
-        let d = (length(input.local / r) - 1.0) * min(r.x, r.y);
-        var a: f32;
-        if (input.border > 0.0) {
-            a = stroke_coverage(d, input.border);
-        } else {
-            a = fill_coverage(d);
-        }
-        rgba.a = rgba.a * a;
-    }
-
-    if (input.kind > 2.5) {
-        let p = input.local / max(half_size, vec2<f32>(0.0001, 0.0001));
-        var a = input.tri0;
-        var b = input.tri1;
-        var c = input.tri2;
-        if (cross2(b - a, c - a) < 0.0) {
-            let t = b;
-            b = c;
-            c = t;
-        }
-        let d = min(
-            min(cross2(b - a, p - a), cross2(c - b, p - b)),
-            cross2(a - c, p - c),
-        );
-        if (g.params.y < 0.5) {
-            rgba.a = rgba.a * select(0.0, 1.0, d > 0.0);
-        } else {
-            let w = max(fwidth(d), 0.0005);
-            rgba.a = rgba.a * smoothstep(-w, w, d);
-        }
-    }
-
-    if (rgba.a <= 0.001) {
-        discard;
-    }
-    return rgba;
-}

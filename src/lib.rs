@@ -64,7 +64,8 @@
 //! (flip/pivot), [`RenderTarget`] offscreen rendering, an immediate-mode
 //! [`ui`] module, [`Camera3D`] primitives, [`coroutine`] tasks, [`date`]
 //! helpers and a desktop [`network`] module. Use [`on_render_pass`] to add
-//! custom wgpu pipelines.
+//! custom wgpu pipelines, or [`Material`] for a custom fragment shader inside
+//! the batched 2D pipeline. The [`main`] attribute starts an async main loop.
 //!
 //! ## Web / WebGPU
 //!
@@ -106,6 +107,8 @@ mod api;
 mod audio;
 mod camera;
 mod camera3d;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub mod clipboard;
 mod color;
 mod config;
 pub mod coroutine;
@@ -115,12 +118,14 @@ mod graphics;
 mod image;
 mod input;
 mod logging;
+mod material;
 mod math;
 mod model;
 #[cfg(not(target_family = "wasm"))]
 pub mod network;
 mod path;
 mod renderer;
+pub mod shader;
 mod text;
 mod texture;
 pub mod ui;
@@ -135,7 +140,7 @@ pub use app::{
 #[cfg(target_os = "android")]
 pub use app::{run_android, run_android_graphics, run_state_android, run_state_android_graphics};
 pub use api::*;
-pub use audio::{Audio, Music, MusicParams, Sound};
+pub use audio::{master_volume, set_master_volume, Audio, Music, MusicParams, Sound};
 pub use camera::Camera2D;
 pub use camera3d::Camera3D;
 pub use color::*;
@@ -144,7 +149,8 @@ pub use graphics::{Graphics, TextMeasure, TextParams, Time};
 pub use image::Image;
 pub use input::{InputState, Key, MouseButton, Touch, TouchPhase};
 pub use math::{vec2, vec3, Rect, Vec2, Vec3};
-pub use model::Model;
+pub use material::Material;
+pub use model::{Model, ModelTriangle};
 #[cfg(not(target_family = "wasm"))]
 pub use path::{load_file, load_string};
 pub use path::{load_file_async, load_string_async, set_pc_assets_folder};
@@ -157,6 +163,8 @@ pub use web::{
 };
 pub use wgpu;
 pub use winit;
+pub use cici_macros::main;
+pub use coroutine::next_frame;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync + 'static>;
 pub type Result<T> = std::result::Result<T, Error>;

@@ -4,7 +4,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::window::{CursorGrabMode, Fullscreen, Icon, Window};
+use winit::window::{CursorGrabMode, CursorIcon, Fullscreen, Icon, Window, WindowLevel};
 
 use crate::audio::{Audio, Music, MusicParams, Sound};
 use crate::camera::Camera2D;
@@ -119,6 +119,18 @@ pub fn fps() -> f32 {
     with(0.0, |g| g.fps())
 }
 
+pub fn draw_calls() -> u32 {
+    with(0, |g| g.draw_calls())
+}
+
+pub fn batch_count() -> u32 {
+    with(0, |g| g.batch_count())
+}
+
+pub fn instance_count() -> u32 {
+    with(0, |g| g.instance_count())
+}
+
 pub fn backend_name() -> &'static str {
     with("", |g| g.backend_name())
 }
@@ -152,7 +164,7 @@ pub fn set_default_camera() {
 }
 
 pub fn camera() -> Option<Camera2D> {
-    with(None, |g| g.camera().copied())
+    with(None, |g| g.camera().cloned())
 }
 
 pub fn mouse_position() -> Vec2 {
@@ -197,6 +209,26 @@ pub fn is_mouse_button_released(button: MouseButton) -> bool {
 
 pub fn typed_text() -> String {
     with(String::new(), |g| g.typed_text().to_string())
+}
+
+pub fn with_input<R>(f: impl FnOnce(&crate::InputState) -> R) -> Option<R> {
+    with_graphics(|g| f(g.input()))
+}
+
+pub fn super_down() -> bool {
+    with(false, |g| g.input().super_down())
+}
+
+pub fn keys_down() -> Vec<Key> {
+    with(Vec::new(), |g| g.input().keys_down().collect())
+}
+
+pub fn keys_pressed() -> Vec<Key> {
+    with(Vec::new(), |g| g.input().keys_pressed().collect())
+}
+
+pub fn last_key_pressed() -> Option<Key> {
+    with(None, |g| g.input().last_key_pressed())
 }
 
 pub fn touches() -> Vec<crate::input::Touch> {
@@ -400,6 +432,16 @@ pub fn draw_model(model: &crate::Model, position: crate::Vec3, scale: f32, color
     with((), |g| g.draw_model(model, position, scale, color));
 }
 
+pub fn draw_model_textured(
+    model: &crate::Model,
+    position: crate::Vec3,
+    scale: f32,
+    texture: &Texture2D,
+    color: Color,
+) {
+    with((), |g| g.draw_model_textured(model, position, scale, texture, color));
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub fn load_model(path: impl AsRef<Path>) -> crate::Result<crate::Model> {
     crate::Model::load(path)
@@ -482,6 +524,58 @@ pub fn set_cursor_grab(locked: bool) {
     } else {
         let _ = window.set_cursor_grab(CursorGrabMode::None);
     }
+}
+
+pub fn set_cursor_icon(icon: CursorIcon) {
+    window().set_cursor(icon);
+}
+
+pub fn set_min_inner_size(width: f32, height: f32) {
+    window().set_min_inner_size(Some(LogicalSize::new(width, height)));
+}
+
+pub fn set_max_inner_size(width: f32, height: f32) {
+    window().set_max_inner_size(Some(LogicalSize::new(width, height)));
+}
+
+pub fn set_resizable(resizable: bool) {
+    window().set_resizable(resizable);
+}
+
+pub fn set_decorations(decorations: bool) {
+    window().set_decorations(decorations);
+}
+
+pub fn set_always_on_top(always_on_top: bool) {
+    window().set_window_level(if always_on_top {
+        WindowLevel::AlwaysOnTop
+    } else {
+        WindowLevel::Normal
+    });
+}
+
+pub fn set_pixel_perfect(enabled: bool) {
+    with((), |g| g.set_pixel_perfect(enabled));
+}
+
+pub fn pixel_perfect() -> bool {
+    with(false, |g| g.pixel_perfect())
+}
+
+pub fn current_monitor() -> Option<winit::monitor::MonitorHandle> {
+    window().current_monitor()
+}
+
+pub fn available_monitors() -> Vec<winit::monitor::MonitorHandle> {
+    window().available_monitors().collect()
+}
+
+pub fn dropped_files() -> Vec<std::path::PathBuf> {
+    with(Vec::new(), |g| g.input().dropped_files().to_vec())
+}
+
+pub fn hovered_file() -> Option<std::path::PathBuf> {
+    with(None, |g| g.input().hovered_file().map(|path| path.to_path_buf()))
 }
 
 pub fn set_window_icon(image: &Image) -> crate::Result<()> {
@@ -574,6 +668,18 @@ where
         ) + 'static,
 {
     with((), |g| g.on_render_pass(callback));
+}
+
+pub fn set_material(material: &crate::Material) {
+    with((), |g| g.set_material(Some(material)));
+}
+
+pub fn clear_material() {
+    with((), |g| g.clear_material());
+}
+
+pub fn material() -> Option<crate::Material> {
+    with(None, |g| g.material().cloned())
 }
 
 #[cfg(not(target_family = "wasm"))]

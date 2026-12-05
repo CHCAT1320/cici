@@ -11,10 +11,11 @@ use crate::camera3d::Camera3D;
 use crate::color::Color;
 use crate::config::Config;
 use crate::input::{InputState, Key, MouseButton};
+use crate::material::Material;
 use crate::math::{Rect, Vec2, Vec3, ViewTransform};
 use crate::renderer::{
     Globals, Instance, Renderer, KIND_CIRCLE, KIND_ELLIPSE, KIND_ROUND_RECT, KIND_TEXTURE,
-    KIND_TRIANGLE,
+    KIND_TEXTURED_TRIANGLE, KIND_TRIANGLE,
 };
 use crate::text::{Font, FontId};
 use crate::texture::{RenderTarget, Texture2D};
@@ -75,6 +76,7 @@ pub struct Graphics {
     dpi: f32,
     clear_color: Color,
     sdf_aa: bool,
+    pixel_perfect: bool,
     fonts: Vec<Font>,
     default_font: Option<FontId>,
     warned_no_font: bool,
@@ -82,8 +84,10 @@ pub struct Graphics {
     audio_failed: bool,
     quit_requested: Arc<AtomicBool>,
     render_target: Option<Texture2D>,
+    material: Option<Material>,
     clip: [f32; 4],
     viewport: Option<Rect>,
+    depth: f32,
 }
 
 impl Graphics {
@@ -97,7 +101,11 @@ impl Graphics {
         ));
 
         let size = window.inner_size();
-        let dpi = window.scale_factor().max(0.5) as f32;
+        let dpi = if config.pixel_perfect {
+            1.0
+        } else {
+            window.scale_factor().max(0.5) as f32
+        };
         let screen_w = size.width.max(1) as f32 / dpi;
         let screen_h = size.height.max(1) as f32 / dpi;
         crate::logging::info(&format!(
@@ -124,6 +132,7 @@ impl Graphics {
             dpi,
             clear_color: config.clear_color,
             sdf_aa: config.anti_aliasing.sdf_enabled(),
+            pixel_perfect: config.pixel_perfect,
             fonts,
             default_font,
             warned_no_font: false,
@@ -131,8 +140,10 @@ impl Graphics {
             audio_failed: false,
             quit_requested: Arc::new(AtomicBool::new(false)),
             render_target: None,
+            material: None,
             clip: [-1.0, -1.0, 1.0, 1.0],
             viewport: None,
+            depth: 1.0,
         })
     }
 
@@ -162,11 +173,25 @@ impl Graphics {
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
-        let dpi = self.window.scale_factor().max(0.5) as f32;
+        let dpi = if self.pixel_perfect {
+            1.0
+        } else {
+            self.window.scale_factor().max(0.5) as f32
+        };
         self.dpi = dpi;
         self.screen_w = width.max(1) as f32 / dpi;
         self.screen_h = height.max(1) as f32 / dpi;
         self.renderer.resize(width, height);
+    }
+
+    pub fn set_pixel_perfect(&mut self, enabled: bool) {
+        self.pixel_perfect = enabled;
+        let size = self.window.inner_size();
+        self.resize(size.width, size.height);
+    }
+
+    pub fn pixel_perfect(&self) -> bool {
+        self.pixel_perfect
     }
 
     fn make_globals(&self) -> Globals {
@@ -193,7 +218,7 @@ impl Graphics {
     }
 
     fn view_transform(&self) -> ViewTransform {
-        match self.camera {
+        match &self.camera {
             None => ViewTransform::IDENTITY,
             Some(camera) => {
                 let center = Vec2::new(self.screen_w * 0.5, self.screen_h * 0.5);
@@ -229,6 +254,12 @@ impl Graphics {
             border: border * view.scale,
             rotation: rotation + view.rotation,
             clip: self.clip,
+            depth: self.depth,
+            _pad: [0.0; 3],
+            tri_uv0: [0.0, 0.0],
+            tri_uv1: [0.0, 0.0],
+            tri_uv2: [0.0, 0.0],
+            _pad2: [0.0; 2],
         });
     }
 
@@ -316,8 +347,10 @@ impl Graphics {
     }
 
     pub fn set_camera(&mut self, camera: Camera2D) {
+        self.set_render_target(camera.render_target.as_ref());
         self.camera = Some(camera);
         self.camera3d = None;
+        self.depth = 0.0;
     }
 
     pub fn set_camera_3d(&mut self, camera: Camera3D) {
@@ -330,8 +363,10 @@ impl Graphics {
     }
 
     pub fn set_default_camera(&mut self) {
+        self.set_render_target(None);
         self.camera = None;
         self.camera3d = None;
+        self.depth = 0.0;
     }
 
     pub fn camera(&self) -> Option<&Camera2D> {
@@ -448,6 +483,18 @@ impl Graphics {
 
     pub fn shift_down(&self) -> bool {
         self.input.shift_down()
+    }
+
+    pub fn draw_calls(&self) -> u32 {
+        self.renderer.draw_calls()
+    }
+
+    pub fn batch_count(&self) -> u32 {
+        self.renderer.batch_count()
+    }
+
+    pub fn instance_count(&self) -> u32 {
+        self.renderer.instance_count()
     }
 
     pub fn ctrl_down(&self) -> bool {
@@ -777,6 +824,12 @@ impl Graphics {
             border: p2.y,
             rotation: 0.0,
             clip: self.clip,
+            depth: self.depth,
+            _pad: [0.0; 3],
+            tri_uv0: [0.0, 0.0],
+            tri_uv1: [0.0, 0.0],
+            tri_uv2: [0.0, 0.0],
+            _pad2: [0.0; 2],
         });
     }
 
@@ -789,6 +842,97 @@ impl Graphics {
         }
     }
 
+    pub fn set_depth(&mut self, depth: f32) {
+        self.depth = depth.clamp(0.0, 1.0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_triangle_textured(
+        &mut self,
+        texture: &Texture2D,
+        a: Vec2,
+        b: Vec2,
+        c: Vec2,
+        uv0: Vec2,
+        uv1: Vec2,
+        uv2: Vec2,
+        color: Color,
+        depth: f32,
+    ) {
+        let min_x = a.x.min(b.x).min(c.x);
+        let min_y = a.y.min(b.y).min(c.y);
+        let max_x = a.x.max(b.x).max(c.x);
+        let max_y = a.y.max(b.y).max(c.y);
+        let center = Vec2::new((min_x + max_x) * 0.5, (min_y + max_y) * 0.5);
+        let half = Vec2::new(
+            ((max_x - min_x) * 0.5).max(0.0001),
+            ((max_y - min_y) * 0.5).max(0.0001),
+        );
+        let p0 = (a - center) / half;
+        let p1 = (b - center) / half;
+        let p2 = (c - center) / half;
+        self.renderer.push(
+            &texture.0,
+            Instance {
+                center: center.to_array(),
+                size: (half * 2.0).to_array(),
+                uv0: p0.to_array(),
+                uv1: p1.to_array(),
+                color: color.to_array(),
+                radius: p2.x,
+                kind: KIND_TEXTURED_TRIANGLE,
+                border: p2.y,
+                rotation: 0.0,
+                clip: self.clip,
+                depth: depth.clamp(0.0, 1.0),
+                _pad: [0.0; 3],
+                tri_uv0: uv0.to_array(),
+                tri_uv1: uv1.to_array(),
+                tri_uv2: uv2.to_array(),
+                _pad2: [0.0; 2],
+            },
+        );
+    }
+
+    pub fn draw_triangle_depth(&mut self, a: Vec2, b: Vec2, c: Vec2, color: Color, depth: f32) {
+        let previous = self.depth;
+        self.set_depth(depth);
+        self.draw_triangle(a, b, c, color);
+        self.depth = previous;
+    }
+
+    pub fn draw_polygon_depth(&mut self, points: &[Vec2], color: Color, depth: f32) {
+        let previous = self.depth;
+        self.set_depth(depth);
+        self.draw_polygon(points, color);
+        self.depth = previous;
+    }
+
+    pub fn draw_line_depth(
+        &mut self,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        thickness: f32,
+        color: Color,
+        depth: f32,
+    ) {
+        let previous = self.depth;
+        self.set_depth(depth);
+        self.draw_line(x1, y1, x2, y2, thickness, color);
+        self.depth = previous;
+    }
+
+    fn depth_ndc(&self, view_depth: f32) -> f32 {
+        match self.camera3d {
+            Some(camera) => {
+                ((view_depth - camera.z_near) / (camera.z_far - camera.z_near)).clamp(0.0, 1.0)
+            }
+            None => 0.0,
+        }
+    }
+
     pub fn project_3d(&self, point: Vec3) -> Option<Vec2> {
         let camera = self.camera3d?;
         camera
@@ -797,18 +941,29 @@ impl Graphics {
     }
 
     pub fn draw_line_3d(&mut self, start: Vec3, end: Vec3, color: Color) {
-        if let (Some(a), Some(b)) = (self.project_3d(start), self.project_3d(end)) {
-            self.draw_line(a.x, a.y, b.x, b.y, 1.0, color);
+        let Some(camera) = self.camera3d else {
+            return;
+        };
+        if let (Some((a, da)), Some((b, db))) = (
+            camera.project(start, self.screen_w, self.screen_h),
+            camera.project(end, self.screen_w, self.screen_h),
+        ) {
+            let depth = self.depth_ndc((da + db) * 0.5);
+            self.draw_line_depth(a.x, a.y, b.x, b.y, 1.0, color, depth);
         }
     }
 
     pub fn draw_triangle_3d(&mut self, a: Vec3, b: Vec3, c: Vec3, color: Color) {
-        if let (Some(a), Some(b), Some(c)) = (
-            self.project_3d(a),
-            self.project_3d(b),
-            self.project_3d(c),
+        let Some(camera) = self.camera3d else {
+            return;
+        };
+        if let (Some((a, da)), Some((b, db)), Some((c, dc))) = (
+            camera.project(a, self.screen_w, self.screen_h),
+            camera.project(b, self.screen_w, self.screen_h),
+            camera.project(c, self.screen_w, self.screen_h),
         ) {
-            self.draw_triangle(a, b, c, color);
+            let depth = self.depth_ndc((da + db + dc) / 3.0);
+            self.draw_triangle_depth(a, b, c, color, depth);
         }
     }
 
@@ -861,8 +1016,9 @@ impl Graphics {
             }
         }
         draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (_, points, shaded) in draw {
-            self.draw_polygon(&points, shaded);
+        for (depth, points, shaded) in draw {
+            let depth = self.depth_ndc(depth);
+            self.draw_polygon_depth(&points, shaded, depth);
         }
     }
 
@@ -951,8 +1107,9 @@ impl Graphics {
             }
         }
         draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (_, points, shaded) in draw {
-            self.draw_polygon(&points, shaded);
+        for (depth, points, shaded) in draw {
+            let depth = self.depth_ndc(depth);
+            self.draw_polygon_depth(&points, shaded, depth);
         }
     }
 
@@ -965,13 +1122,25 @@ impl Graphics {
             center + Vec3::new(hx, 0.0, hz),
             center + Vec3::new(-hx, 0.0, hz),
         ];
-        if let (Some(a), Some(b), Some(c), Some(d)) = (
-            self.project_3d(corners[0]),
-            self.project_3d(corners[1]),
-            self.project_3d(corners[2]),
-            self.project_3d(corners[3]),
-        ) {
-            self.draw_polygon(&[a, b, c, d], color);
+        let Some(camera) = self.camera3d else {
+            return;
+        };
+        let projected = [
+            camera.project(corners[0], self.screen_w, self.screen_h),
+            camera.project(corners[1], self.screen_w, self.screen_h),
+            camera.project(corners[2], self.screen_w, self.screen_h),
+            camera.project(corners[3], self.screen_w, self.screen_h),
+        ];
+        if projected.iter().all(|p| p.is_some()) {
+            let points = [
+                projected[0].unwrap().0,
+                projected[1].unwrap().0,
+                projected[2].unwrap().0,
+                projected[3].unwrap().0,
+            ];
+            let depth = projected.iter().map(|p| p.unwrap().1).sum::<f32>() / 4.0;
+            let depth = self.depth_ndc(depth);
+            self.draw_polygon_depth(&points, color, depth);
         }
     }
 
@@ -982,17 +1151,16 @@ impl Graphics {
         let light = Vec3::new(0.4, 0.8, 0.3).normalize();
         let mut draw: Vec<(f32, [Vec2; 3], Color)> = Vec::new();
         for triangle in &model.triangles {
-            let a = model.vertices[triangle[0] as usize] * scale + position;
-            let b = model.vertices[triangle[1] as usize] * scale + position;
-            let c = model.vertices[triangle[2] as usize] * scale + position;
+            let a = model.vertices[triangle.indices[0] as usize] * scale + position;
+            let b = model.vertices[triangle.indices[1] as usize] * scale + position;
+            let c = model.vertices[triangle.indices[2] as usize] * scale + position;
             let pa = camera.project(a, self.screen_w, self.screen_h);
             let pb = camera.project(b, self.screen_w, self.screen_h);
             let pc = camera.project(c, self.screen_w, self.screen_h);
             let (Some(pa), Some(pb), Some(pc)) = (pa, pb, pc) else {
                 continue;
             };
-            let normal = (b - a).cross(c - a).normalize();
-            let shade = 0.45 + 0.55 * normal.dot(light).abs();
+            let shade = 0.45 + 0.55 * triangle.normal.dot(light).abs();
             let shaded = Color::new(
                 color.r * shade,
                 color.g * shade,
@@ -1003,8 +1171,51 @@ impl Graphics {
             draw.push((depth, [pa.0, pb.0, pc.0], shaded));
         }
         draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (_, points, shaded) in draw {
-            self.draw_triangle(points[0], points[1], points[2], shaded);
+        for (depth, points, shaded) in draw {
+            let depth = self.depth_ndc(depth);
+            self.draw_triangle_depth(points[0], points[1], points[2], shaded, depth);
+        }
+    }
+
+    pub fn draw_model_textured(
+        &mut self,
+        model: &crate::Model,
+        position: Vec3,
+        scale: f32,
+        texture: &Texture2D,
+        color: Color,
+    ) {
+        let Some(camera) = self.camera3d else {
+            return;
+        };
+        let light = Vec3::new(0.4, 0.8, 0.3).normalize();
+        let mut draw: Vec<(f32, [Vec2; 3], [Vec2; 3], Color)> = Vec::new();
+        for triangle in &model.triangles {
+            let a = model.vertices[triangle.indices[0] as usize] * scale + position;
+            let b = model.vertices[triangle.indices[1] as usize] * scale + position;
+            let c = model.vertices[triangle.indices[2] as usize] * scale + position;
+            let pa = camera.project(a, self.screen_w, self.screen_h);
+            let pb = camera.project(b, self.screen_w, self.screen_h);
+            let pc = camera.project(c, self.screen_w, self.screen_h);
+            let (Some(pa), Some(pb), Some(pc)) = (pa, pb, pc) else {
+                continue;
+            };
+            let shade = 0.55 + 0.45 * triangle.normal.dot(light).abs();
+            let shaded = Color::new(
+                color.r * shade,
+                color.g * shade,
+                color.b * shade,
+                color.a,
+            );
+            let depth = (pa.1 + pb.1 + pc.1) / 3.0;
+            draw.push((depth, [pa.0, pb.0, pc.0], triangle.uvs, shaded));
+        }
+        draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (depth, points, uvs, shaded) in draw {
+            let depth = self.depth_ndc(depth);
+            self.draw_triangle_textured(
+                texture, points[0], points[1], points[2], uvs[0], uvs[1], uvs[2], shaded, depth,
+            );
         }
     }
 
@@ -1114,7 +1325,27 @@ impl Graphics {
     }
 
     pub fn set_render_target(&mut self, target: Option<&RenderTarget>) {
-        self.render_target = target.map(|target| target.texture().clone());
+        let next = target.map(|target| target.texture().clone());
+        let same = match (&self.render_target, &next) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.id() == b.id(),
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        if self.renderer.has_work() {
+            let globals = self.make_globals();
+            let clear = self.clear_color;
+            if let Some(current) = self.render_target.clone() {
+                if let Err(err) = self.renderer.render_to_texture(&current.0, clear, globals) {
+                    crate::logging::error(&format!("[cici] render target error: {err}"));
+                }
+            } else if let Err(err) = self.renderer.present(clear, globals) {
+                crate::logging::error(&format!("[cici] render error: {err}"));
+            }
+        }
+        self.render_target = next;
     }
 
     pub fn clear_render_target(&mut self) {
@@ -1123,6 +1354,31 @@ impl Graphics {
 
     pub fn read_texture(&self, texture: &Texture2D) -> Result<crate::Image> {
         self.renderer.read_texture(&texture.0)
+    }
+
+    pub(crate) fn create_material(
+        &self,
+        fragment: &str,
+        uniforms: &[u8],
+    ) -> Result<Material> {
+        Ok(Material {
+            inner: self.renderer.create_material(fragment, uniforms)?,
+        })
+    }
+
+    pub fn set_material(&mut self, material: Option<&Material>) {
+        self.material = material.cloned();
+        self.renderer
+            .set_material(material.map(|material| material.inner.clone()));
+    }
+
+    pub fn clear_material(&mut self) {
+        self.material = None;
+        self.renderer.set_material(None);
+    }
+
+    pub fn material(&self) -> Option<&Material> {
+        self.material.as_ref()
     }
 
     /// Renders the current frame to an offscreen image and returns its pixels.
@@ -1153,6 +1409,12 @@ impl Graphics {
                 border: 0.0,
                 rotation: 0.0,
                 clip: [-1.0, -1.0, 1.0, 1.0],
+                depth: 0.0,
+                _pad: [0.0; 3],
+                tri_uv0: [0.0, 0.0],
+                tri_uv1: [0.0, 0.0],
+                tri_uv2: [0.0, 0.0],
+                _pad2: [0.0; 2],
             },
         );
         Ok(image)
@@ -1297,6 +1559,12 @@ impl Graphics {
                 border: 0.0,
                 rotation: rotation + view.rotation,
                 clip: self.clip,
+                depth: self.depth,
+                _pad: [0.0; 3],
+                tri_uv0: [0.0, 0.0],
+                tri_uv1: [0.0, 0.0],
+                tri_uv2: [0.0, 0.0],
+                _pad2: [0.0; 2],
             },
         );
     }
@@ -1387,6 +1655,7 @@ impl Graphics {
                 params.color,
                 view,
                 self.clip,
+                self.depth,
             );
         }
     }

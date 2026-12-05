@@ -64,6 +64,15 @@ pub(crate) fn handle_input(gfx: &mut Graphics, event: &WindowEvent) {
         WindowEvent::Focused(false) => {
             gfx.input_mut().clear();
         }
+        WindowEvent::DroppedFile(path) => {
+            gfx.input_mut().push_dropped_file(path.clone());
+        }
+        WindowEvent::HoveredFile(path) => {
+            gfx.input_mut().set_hovered_file(Some(path.clone()));
+        }
+        WindowEvent::HoveredFileCancelled => {
+            gfx.input_mut().set_hovered_file(None);
+        }
         _ => {}
     }
 }

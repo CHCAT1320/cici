@@ -1,6 +1,6 @@
 # 音频
 
-cici 的音频基于 [sasa](https://github.com/Mivik/sasa)：cpal 输出、symphonia 解码、ring buffer 混音，面向低延迟。
+cici 提供低延迟音频播放，支持 WAV / MP3 / AAC / FLAC / OGG。
 
 以下示例直接使用全局音频函数。
 
@@ -83,7 +83,7 @@ with_audio(|audio| audio.recover_if_needed());
 
 ## 完整示例
 
-`examples/audio.rs` 用代码生成 WAV（正弦波与琶音），无需外部素材：
+音频示例用代码生成 WAV（正弦波与琶音），无需外部素材：
 
 ```bash
 cargo run --example audio
@@ -101,5 +101,5 @@ cargo run --example audio
 - iOS 使用 cpal 的 CoreAudio 后端，通过 staticlib 入口调用 `run`。
 
 ::: warning 依赖授权
-`sasa` 仓库目前未附带 LICENSE 文件。用于商业项目前，请先确认上游授权。
+使用音频依赖前，请确认其上游授权。
 :::

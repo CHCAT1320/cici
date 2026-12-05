@@ -1,17 +1,22 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::color::Color;
 use crate::math::Vec2;
 use crate::{
-    draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines, draw_text, elapsed,
-    is_key_pressed, is_mouse_button_down, is_mouse_button_pressed, measure_text, mouse_position,
-    typed_text, Key, MouseButton,
+    clear_scissor, draw_rectangle, draw_rounded_rectangle, draw_rounded_rectangle_lines,
+    draw_text, draw_triangle, elapsed, is_key_pressed, is_mouse_button_down,
+    is_mouse_button_pressed, measure_text, mouse_position, mouse_wheel, set_scissor, typed_text,
+    Key, MouseButton,
 };
 
 #[derive(Default)]
 struct UiState {
     focus: Option<u64>,
+    windows: HashMap<u64, (f32, f32)>,
+    drag: Option<(u64, Vec2)>,
+    scroll: HashMap<u64, f32>,
 }
 
 thread_local! {
@@ -57,6 +62,132 @@ pub fn window(title: &str, x: f32, y: f32, w: f32, h: f32, body: impl FnOnce()) 
     draw_rectangle(x + 1.0, y + 1.0, w - 2.0, 30.0, Color::from_rgba8(20, 20, 30, 255));
     draw_text(title, x + 12.0, y + 9.0, 18.0, TEXT);
     body();
+}
+
+/// Like [`window`], but the title bar can be dragged. `body` receives the
+/// current window origin so contents can be laid out relative to it.
+pub fn window_draggable(
+    title: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    body: impl FnOnce(f32, f32),
+) {
+    let id = hash_id(title, 0);
+    let mut origin = UI.with(|ui| {
+        let mut ui = ui.borrow_mut();
+        let mut origin = *ui.windows.entry(id).or_insert((x, y));
+        let mouse = mouse_position();
+        if is_mouse_button_pressed(MouseButton::Left)
+            && mouse.x >= origin.0
+            && mouse.x <= origin.0 + w
+            && mouse.y >= origin.1
+            && mouse.y <= origin.1 + 30.0
+        {
+            ui.drag = Some((id, mouse - Vec2::new(origin.0, origin.1)));
+        }
+        if !is_mouse_button_down(MouseButton::Left) {
+            ui.drag = None;
+        }
+        if let Some((drag_id, offset)) = ui.drag {
+            if drag_id == id {
+                origin = (mouse.x - offset.x, mouse.y - offset.y);
+                ui.windows.insert(id, origin);
+            }
+        }
+        origin
+    });
+    if origin.1 < 0.0 {
+        origin.1 = 0.0;
+    }
+    panel(origin.0, origin.1, w, h);
+    draw_rectangle(
+        origin.0 + 1.0,
+        origin.1 + 1.0,
+        w - 2.0,
+        30.0,
+        Color::from_rgba8(20, 20, 30, 255),
+    );
+    draw_text(title, origin.0 + 12.0, origin.1 + 9.0, 18.0, TEXT);
+    body(origin.0, origin.1);
+}
+
+pub fn popup(x: f32, y: f32, w: f32, h: f32, body: impl FnOnce()) {
+    panel(x, y, w, h);
+    body();
+}
+
+pub fn tree_node(label_text: &str, x: f32, y: f32, expanded: &mut bool) -> bool {
+    let changed = clicked(x, y, 240.0, 22.0);
+    if changed {
+        *expanded = !*expanded;
+    }
+    let tri = if *expanded {
+        [Vec2::new(x, y + 5.0), Vec2::new(x + 10.0, y + 5.0), Vec2::new(x + 5.0, y + 12.0)]
+    } else {
+        [Vec2::new(x + 4.0, y + 3.0), Vec2::new(x + 4.0, y + 15.0), Vec2::new(x + 12.0, y + 9.0)]
+    };
+    draw_triangle(tri[0], tri[1], tri[2], MUTED);
+    draw_text(label_text, x + 18.0, y + 1.0, 18.0, TEXT);
+    changed
+}
+
+/// Clips and scrolls a region. `body` receives the current scroll offset.
+pub fn scroll_area(
+    id: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    content_height: f32,
+    body: impl FnOnce(f32),
+) {
+    let key = hash_id(id, x as u64);
+    let max = (content_height - h).max(0.0);
+    let scroll = UI.with(|ui| {
+        let mut ui = ui.borrow_mut();
+        let value = ui.scroll.entry(key).or_insert(0.0);
+        if hovered(x, y, w, h) {
+            *value -= mouse_wheel().y * 24.0;
+        }
+        *value = value.clamp(0.0, max);
+        *value
+    });
+
+    set_scissor(x, y, w, h);
+    body(scroll);
+    clear_scissor();
+
+    if max > 0.0 {
+        draw_rounded_rectangle(x + w - 6.0, y, 4.0, h, 2.0, BUTTON);
+        let bar = (h / content_height) * h;
+        let bar_y = y + (scroll / max) * (h - bar);
+        draw_rounded_rectangle(x + w - 6.0, bar_y, 4.0, bar, 2.0, ACCENT);
+    }
+}
+
+/// Simple vertical layout cursor.
+pub struct Layout {
+    pub x: f32,
+    pub y: f32,
+    pub spacing: f32,
+}
+
+impl Layout {
+    pub fn new(x: f32, y: f32) -> Self {
+        Self {
+            x,
+            y,
+            spacing: 8.0,
+        }
+    }
+
+    pub fn next(&mut self, height: f32) -> (f32, f32) {
+        let at = (self.x, self.y);
+        self.y += height + self.spacing;
+        at
+    }
 }
 
 pub fn button(label_text: &str, x: f32, y: f32, w: f32, h: f32) -> bool {

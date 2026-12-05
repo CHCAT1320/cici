@@ -24,6 +24,11 @@ ui::text_input("输入名字", 40.0, 300.0, 300.0, &mut name);
 | 函数 | 说明 |
 | --- | --- |
 | `ui::window(title, x, y, w, h, body)` | 面板与标题栏，`body` 内继续绘制控件 |
+| `ui::window_draggable(title, x, y, w, h, body)` | 可拖动窗口，`body(origin_x, origin_y)` |
+| `ui::popup(x, y, w, h, body)` | 浮动面板 |
+| `ui::scroll_area(id, x, y, w, h, content_h, body)` | 裁剪 + 滚轮滚动，`body(scroll)` |
+| `ui::tree_node(label, x, y, &mut expanded)` | 可展开节点，返回是否切换 |
+| `ui::Layout::new(x, y).next(h)` | 垂直布局游标 |
 | `ui::panel(x, y, w, h)` | 无标题面板 |
 | `ui::label(text, x, y, size)` | 文本 |
 | `ui::button(text, x, y, w, h)` | 返回是否点击 |

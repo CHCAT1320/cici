@@ -72,7 +72,7 @@ fn main() {
         if is_key_down(Key::E) { state.camera.rotation -= dt * 1.5; }
 
         clear(hex(0x0a0f18));
-        set_camera(state.camera);
+        set_camera(state.camera.clone());
 
         for i in -10..=10 {
             let x = i as f32 * 100.0;

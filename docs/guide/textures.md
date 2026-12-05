@@ -16,7 +16,7 @@ let png: Vec<u8> = resized.to_png()?;
 resized.export_png("out.png")?;
 ```
 
-从文件或内存加载：
+从文件或内存加载（PNG / JPEG / GIF / BMP / TGA / WebP / TIFF）：
 
 ```rust
 let image = Image::from_file("assets/icon.png")?;
@@ -78,6 +78,15 @@ draw_texture(rt.texture(), 40.0, 40.0, WHITE);
 ```
 
 `RenderTarget` 的纹理尺寸、过滤器和包裹模式与普通纹理一致。
+
+也可以绑定到相机：
+
+```rust
+let camera = Camera2D::at(0.0, 0.0).with_render_target(rt.clone());
+set_camera(camera);
+draw_scene();
+set_camera(Camera2D::default());
+```
 
 ## 读回像素
 

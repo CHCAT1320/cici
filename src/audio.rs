@@ -1,9 +1,21 @@
 use sasa::backend::cpal::{CpalBackend, CpalSettings};
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use sasa::{AudioClip, AudioManager, PlaySfxParams};
 
 use crate::{msg, Result};
 
 pub use sasa::MusicParams;
+
+static MASTER_VOLUME: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+
+pub fn set_master_volume(volume: f32) {
+    MASTER_VOLUME.store(volume.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
+}
+
+pub fn master_volume() -> f32 {
+    f32::from_bits(MASTER_VOLUME.load(Ordering::Relaxed))
+}
 
 pub struct Audio {
     manager: AudioManager,
@@ -37,6 +49,7 @@ impl Audio {
         Ok(Music {
             inner: music,
             length,
+            volume: 1.0,
         })
     }
 
@@ -75,7 +88,9 @@ impl Sound {
 
     pub fn play_volume(&mut self, volume: f32) -> Result<()> {
         self.inner
-            .play(PlaySfxParams { amplifier: volume })
+            .play(PlaySfxParams {
+                amplifier: volume * master_volume(),
+            })
             .map_err(|err| msg(format!("failed to play sound: {err:#}")))
     }
 }
@@ -83,6 +98,7 @@ impl Sound {
 pub struct Music {
     inner: sasa::Music,
     length: f32,
+    volume: f32,
 }
 
 impl Music {
@@ -91,6 +107,9 @@ impl Music {
     }
 
     pub fn play(&mut self) -> Result<()> {
+        self.inner
+            .set_amplifier(self.volume * master_volume())
+            .map_err(|err| msg(format!("failed to set music volume: {err:#}")))?;
         self.inner
             .play()
             .map_err(|err| msg(format!("failed to play music: {err:#}")))
@@ -107,8 +126,9 @@ impl Music {
     }
 
     pub fn set_volume(&mut self, volume: f32) -> Result<()> {
+        self.volume = volume.clamp(0.0, 4.0);
         self.inner
-            .set_amplifier(volume)
+            .set_amplifier(self.volume * master_volume())
             .map_err(|err| msg(format!("failed to set music volume: {err:#}")))
     }
 

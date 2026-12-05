@@ -1,33 +1,30 @@
 # WebGPU / WASM
 
-cici 使用同一套渲染器编译到 `wasm32-unknown-unknown`：
+Web 目标使用 `wasm32-unknown-unknown`：
 
 - 默认 `Backend::Auto` 优先浏览器 **WebGPU**。
-- WebGPU 不可用时回退到 **WebGL**（已启用 wgpu 的 `webgl` feature）。
-- 音频通过 cpal 的 WebAudio 后端；受浏览器自动播放策略限制，需要用户交互后才能发声。
+- WebGPU 不可用时回退到 **WebGL**。
+- 音频使用 WebAudio；受浏览器自动播放策略限制，需要用户交互后才能发声。
 
 ## 构建步骤
 
 ```bash
 rustup target add wasm32-unknown-unknown
-
-# 1. 编译 wasm
 cargo build --release --example web --target wasm32-unknown-unknown
 
-# 2. 安装与 crate 版本匹配的 wasm-bindgen-cli（当前为 0.2.130）
-cargo install wasm-bindgen-cli --version 0.2.130
+# 安装与 wasm-bindgen 版本匹配的 CLI
+cargo install wasm-bindgen-cli
 
-# 3. 生成 JS 胶水
-wasm-bindgen --target web --out-dir web/pkg \
-  target/wasm32-unknown-unknown/release/examples/web.wasm
+# 生成 JS 胶水（输出目录可自定义）
+wasm-bindgen --target web --out-dir <输出目录> <构建生成的>.wasm
 
-# 4. 起一个静态服务器
-python -m http.server 8080 -d web
+# 启动静态服务器
+python -m http.server 8080 -d <输出目录>
 ```
 
 打开 `http://localhost:8080`。需要支持 WebGPU 的 Chrome / Edge；不支持时会自动回退 WebGL。
 
-`web/index.html` 已经包含加载逻辑：
+页面加载逻辑：
 
 ```html
 <script type="module">
@@ -59,7 +56,7 @@ pub fn main() {
 }
 ```
 
-`cici::run` 在 Web 上会立即返回，事件循环由 wasm-bindgen 与浏览器回调驱动；初始化是异步的，不需要 `pollster`。
+`cici::run` 在 Web 上启动浏览器帧循环；初始化是异步的，不需要额外执行器。
 
 ## 确认后端
 
@@ -76,7 +73,3 @@ adapter_name();   // 浏览器返回的适配器名称
 - 音频需要用户交互后才能启动（浏览器自动播放策略）。
 - WebGPU 的软件/硬件支持取决于浏览器与 GPU；不支持时自动回退 WebGL。
 - 建议使用本地 HTTP 服务访问，不要直接 `file://` 打开。
-
-## CI
-
-仓库 CI 会执行 `cargo build --example web --target wasm32-unknown-unknown` 与库的 wasm 构建，保证 Web 代码持续可编译。

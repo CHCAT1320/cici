@@ -9,14 +9,17 @@ use crate::config::{Backend, Config};
 use crate::texture::{FilterMode, WrapMode};
 use crate::{msg, Result};
 
-const SHADER: &str = include_str!("shader.wgsl");
-const INSTANCE_BYTES: u64 = 80;
+const SHADER_COMMON: &str = include_str!("shader_common.wgsl");
+const SHADER_FRAGMENT: &str = include_str!("shader_fragment.wgsl");
+const MATERIAL_UNIFORM_BYTES: u64 = 256;
+const INSTANCE_BYTES: u64 = 128;
 
 pub(crate) const KIND_TEXTURE: f32 = 0.0;
 pub(crate) const KIND_ROUND_RECT: f32 = 1.0;
 pub(crate) const KIND_CIRCLE: f32 = 2.0;
 pub(crate) const KIND_TRIANGLE: f32 = 3.0;
 pub(crate) const KIND_ELLIPSE: f32 = 4.0;
+pub(crate) const KIND_TEXTURED_TRIANGLE: f32 = 5.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -39,6 +42,12 @@ pub(crate) struct Instance {
     pub border: f32,
     pub rotation: f32,
     pub clip: [f32; 4],
+    pub depth: f32,
+    pub _pad: [f32; 3],
+    pub tri_uv0: [f32; 2],
+    pub tri_uv1: [f32; 2],
+    pub tri_uv2: [f32; 2],
+    pub _pad2: [f32; 2],
 }
 
 pub(crate) struct GpuTexture {
@@ -50,6 +59,7 @@ pub(crate) struct GpuTexture {
     view: wgpu::TextureView,
     settings: Mutex<(FilterMode, WrapMode)>,
     dirty: AtomicBool,
+    depth_view: Option<wgpu::TextureView>,
     texture: wgpu::Texture,
 }
 
@@ -100,8 +110,31 @@ impl GpuTexture {
 
 struct Batch {
     texture: Arc<GpuTexture>,
+    material: Option<Arc<MaterialInner>>,
     start: u32,
     count: u32,
+}
+
+pub(crate) struct MaterialInner {
+    pub pipeline: wgpu::RenderPipeline,
+    pub target_pipeline: wgpu::RenderPipeline,
+    pub bind_group: wgpu::BindGroup,
+    buffer: wgpu::Buffer,
+    queue: wgpu::Queue,
+}
+
+impl MaterialInner {
+    pub(crate) fn set_uniforms(&self, data: &[u8]) -> Result<()> {
+        if data.len() as u64 > MATERIAL_UNIFORM_BYTES {
+            return Err(msg(format!(
+                "material uniforms exceed {MATERIAL_UNIFORM_BYTES} bytes"
+            )));
+        }
+        let mut padded = [0u8; MATERIAL_UNIFORM_BYTES as usize];
+        padded[..data.len()].copy_from_slice(data);
+        self.queue.write_buffer(&self.buffer, 0, &padded);
+        Ok(())
+    }
 }
 
 type RenderPassCallback = Box<
@@ -126,13 +159,20 @@ pub(crate) struct Renderer {
     instance_capacity: usize,
     pending: Vec<Instance>,
     batches: Vec<Batch>,
+    material_layout: wgpu::BindGroupLayout,
+    material_pipeline_layout: wgpu::PipelineLayout,
+    current_material: Option<Arc<MaterialInner>>,
     pending_resize: Option<(u32, u32)>,
     white: Arc<GpuTexture>,
     next_texture_id: u64,
     srgb: bool,
     sample_count: u32,
     msaa_view: Option<wgpu::TextureView>,
+    surface_depth: wgpu::TextureView,
     custom_passes: Vec<RenderPassCallback>,
+    last_draw_calls: u32,
+    last_batches: u32,
+    last_instances: u32,
     pub adapter_info: wgpu::AdapterInfo,
 }
 
@@ -228,6 +268,7 @@ impl Renderer {
         } else {
             None
         };
+        let surface_depth = create_depth_view(&device, width, height, sample_count);
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cici bind group layout"),
@@ -270,7 +311,29 @@ impl Renderer {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cici shader"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHADER)),
+            source: wgpu::ShaderSource::Wgsl(Cow::Owned(format!(
+                "{SHADER_COMMON}\n{SHADER_FRAGMENT}"
+            ))),
+        });
+
+        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cici material layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+
+        let material_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cici material pipeline layout"),
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&material_layout)],
+            immediate_size: 0,
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -308,6 +371,7 @@ impl Renderer {
             Some(&[255u8, 255, 255, 255]),
             0,
             "cici white",
+            false,
         ));
 
         Ok(Self {
@@ -323,19 +387,38 @@ impl Renderer {
             instance_capacity,
             pending: Vec::with_capacity(config.max_instances.min(4096)),
             batches: Vec::new(),
+            material_layout,
+            material_pipeline_layout,
+            current_material: None,
             pending_resize: None,
             white,
             next_texture_id: 1,
             srgb,
             sample_count,
             msaa_view,
+            surface_depth,
             custom_passes: Vec::new(),
+            last_draw_calls: 0,
+            last_batches: 0,
+            last_instances: 0,
             adapter_info,
         })
     }
 
     pub(crate) fn srgb(&self) -> bool {
         self.srgb
+    }
+
+    pub(crate) fn draw_calls(&self) -> u32 {
+        self.last_draw_calls
+    }
+
+    pub(crate) fn batch_count(&self) -> u32 {
+        self.last_batches
+    }
+
+    pub(crate) fn instance_count(&self) -> u32 {
+        self.last_instances
     }
 
     pub(crate) fn device(&self) -> &wgpu::Device {
@@ -379,6 +462,7 @@ impl Renderer {
             data,
             id,
             label,
+            false,
         ))
     }
 
@@ -407,6 +491,7 @@ impl Renderer {
             view,
             settings: Mutex::new(settings),
             dirty: AtomicBool::new(false),
+            depth_view: None,
             texture,
         })
     }
@@ -440,6 +525,63 @@ impl Renderer {
         *texture.bind_group.lock().unwrap() = bind_group;
     }
 
+    pub(crate) fn create_material(
+        &self,
+        fragment: &str,
+        uniforms: &[u8],
+    ) -> Result<Arc<MaterialInner>> {
+        if uniforms.len() as u64 > MATERIAL_UNIFORM_BYTES {
+            return Err(msg(format!(
+                "material uniforms exceed {MATERIAL_UNIFORM_BYTES} bytes"
+            )));
+        }
+        let source = format!("{SHADER_COMMON}\n{fragment}");
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("cici material shader"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Owned(source)),
+            });
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cici material uniforms"),
+            size: MATERIAL_UNIFORM_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut padded = [0u8; MATERIAL_UNIFORM_BYTES as usize];
+        padded[..uniforms.len()].copy_from_slice(uniforms);
+        self.queue.write_buffer(&buffer, 0, &padded);
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cici material bind group"),
+            layout: &self.material_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        let pipeline = create_pipeline(
+            &self.device,
+            &self.material_pipeline_layout,
+            &shader,
+            self.config.format,
+            self.sample_count,
+        );
+        let target_pipeline = create_pipeline(
+            &self.device,
+            &self.material_pipeline_layout,
+            &shader,
+            self.config.format,
+            1,
+        );
+        Ok(Arc::new(MaterialInner {
+            pipeline,
+            target_pipeline,
+            bind_group,
+            buffer,
+            queue: self.queue.clone(),
+        }))
+    }
+
     pub(crate) fn new_render_target(&mut self, width: u32, height: u32) -> Arc<GpuTexture> {
         let id = self.next_texture_id;
         self.next_texture_id += 1;
@@ -454,6 +596,7 @@ impl Renderer {
             None,
             id,
             "cici render target",
+            true,
         ))
     }
 
@@ -531,6 +674,9 @@ impl Renderer {
     ) -> Result<()> {
         let pending = std::mem::take(&mut self.pending);
         let batches = std::mem::take(&mut self.batches);
+        self.last_instances = pending.len() as u32;
+        self.last_batches = batches.len() as u32;
+        self.last_draw_calls = batches.len() as u32;
 
         if !pending.is_empty() {
             if pending.len() > self.instance_capacity {
@@ -568,16 +714,32 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 },
             });
+            let depth_attachment = target.depth_view.as_ref().map(|view| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }
+            });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("cici target pass"),
                 color_attachments: &[color_attachment],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: depth_attachment,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.target_pipeline);
             for batch in &batches {
+                match &batch.material {
+                    Some(material) => {
+                        pass.set_pipeline(&material.target_pipeline);
+                        pass.set_bind_group(1, &material.bind_group, &[]);
+                    }
+                    None => pass.set_pipeline(&self.target_pipeline),
+                }
                 pass.set_bind_group(0, &*batch.texture.bind_group.lock().unwrap(), &[]);
                 let start = batch.start as u64 * INSTANCE_BYTES;
                 let end = start + batch.count as u64 * INSTANCE_BYTES;
@@ -604,11 +766,25 @@ impl Renderer {
         texture.upload(&self.queue, x, y, w, h, data);
     }
 
+    pub(crate) fn set_material(&mut self, material: Option<Arc<MaterialInner>>) {
+        self.current_material = material;
+    }
+
+    pub(crate) fn has_work(&self) -> bool {
+        !self.pending.is_empty() || !self.custom_passes.is_empty()
+    }
+
     pub(crate) fn push(&mut self, texture: &Arc<GpuTexture>, instance: Instance) {
         let start = self.pending.len() as u32;
         let same = match self.batches.last() {
             Some(batch) => {
-                Arc::ptr_eq(&batch.texture, texture) && batch.start + batch.count == start
+                Arc::ptr_eq(&batch.texture, texture)
+                    && batch.start + batch.count == start
+                    && match (&batch.material, &self.current_material) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    }
             }
             None => false,
         };
@@ -619,6 +795,7 @@ impl Renderer {
         } else {
             self.batches.push(Batch {
                 texture: texture.clone(),
+                material: self.current_material.clone(),
                 start,
                 count: 1,
             });
@@ -630,7 +807,13 @@ impl Renderer {
         let start = self.pending.len() as u32;
         let same = match self.batches.last() {
             Some(batch) => {
-                Arc::ptr_eq(&batch.texture, &self.white) && batch.start + batch.count == start
+                Arc::ptr_eq(&batch.texture, &self.white)
+                    && batch.start + batch.count == start
+                    && match (&batch.material, &self.current_material) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        _ => false,
+                    }
             }
             None => false,
         };
@@ -641,6 +824,7 @@ impl Renderer {
         } else {
             self.batches.push(Batch {
                 texture: self.white.clone(),
+                material: self.current_material.clone(),
                 start,
                 count: 1,
             });
@@ -681,6 +865,8 @@ impl Renderer {
                 self.sample_count,
             ));
         }
+        self.surface_depth =
+            create_depth_view(&self.device, width, height, self.sample_count);
     }
 
     fn reconfigure(&mut self) {
@@ -694,6 +880,9 @@ impl Renderer {
 
         let pending = std::mem::take(&mut self.pending);
         let batches = std::mem::take(&mut self.batches);
+        self.last_instances = pending.len() as u32;
+        self.last_batches = batches.len() as u32;
+        self.last_draw_calls = batches.len() as u32;
 
         if !pending.is_empty() {
             if pending.len() > self.instance_capacity {
@@ -767,15 +956,27 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("cici pass"),
                 color_attachments: &[color_attachment],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.surface_depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-
             for batch in &batches {
+                match &batch.material {
+                    Some(material) => {
+                        pass.set_pipeline(&material.pipeline);
+                        pass.set_bind_group(1, &material.bind_group, &[]);
+                    }
+                    None => pass.set_pipeline(&self.pipeline),
+                }
                 pass.set_bind_group(0, &*batch.texture.bind_group.lock().unwrap(), &[]);
                 let start = batch.start as u64 * INSTANCE_BYTES;
                 let end = start + batch.count as u64 * INSTANCE_BYTES;
@@ -822,7 +1023,13 @@ fn create_pipeline(
             polygon_mode: wgpu::PolygonMode::Fill,
             conservative: false,
         },
-        depth_stencil: None,
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
         multisample: wgpu::MultisampleState {
             count: sample_count,
             ..Default::default()
@@ -842,7 +1049,7 @@ fn create_pipeline(
     })
 }
 
-const ATTRIBUTES: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
+const ATTRIBUTES: [wgpu::VertexAttribute; 14] = wgpu::vertex_attr_array![
     0 => Float32x2,
     1 => Float32x2,
     2 => Float32x2,
@@ -853,6 +1060,10 @@ const ATTRIBUTES: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
     7 => Float32,
     8 => Float32,
     9 => Float32x4,
+    10 => Float32,
+    11 => Float32x2,
+    12 => Float32x2,
+    13 => Float32x2,
 ];
 
 #[cfg(not(target_family = "wasm"))]
@@ -879,6 +1090,29 @@ fn choose_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
         .copied()
         .find(|format| !format.is_srgb())
         .unwrap_or(caps.formats[0])
+}
+
+fn create_depth_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("cici depth"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 fn create_msaa_view(
@@ -925,6 +1159,7 @@ fn create_gpu_texture(
     data: Option<&[u8]>,
     id: u64,
     label: &str,
+    with_depth: bool,
 ) -> GpuTexture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -972,6 +1207,12 @@ fn create_gpu_texture(
         );
     }
 
+    let depth_view = if with_depth {
+        Some(create_depth_view(device, width, height, 1))
+    } else {
+        None
+    };
+
     GpuTexture {
         width,
         height,
@@ -981,6 +1222,7 @@ fn create_gpu_texture(
         view,
         settings: Mutex::new(settings),
         dirty: AtomicBool::new(false),
+        depth_view,
         texture,
     }
 }

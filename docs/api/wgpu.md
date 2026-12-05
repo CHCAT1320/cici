@@ -1,6 +1,6 @@
 # wgpu 互操作
 
-cici 的渲染完全建立在 wgpu 之上，并公开底层句柄。下面的示例使用全局函数。
+cici 公开 wgpu 底层句柄。下面的示例使用全局函数。
 
 ```rust
 pub use wgpu;
@@ -18,7 +18,7 @@ pub use winit;
 
 ## 自定义离屏渲染
 
-可以创建自己的渲染目标，用自定义管线绘制，再包装成 `Texture2D` 交给 cici 合成：
+可以创建自己的渲染目标，用自定义管线绘制，再作为 `Texture2D` 绘制：
 
 ```rust
 use cici::wgpu;
@@ -83,4 +83,4 @@ draw_texture(&tex, 100.0, 100.0, WHITE);
 
 ## 版本一致性
 
-通过 `cici::wgpu` 使用 wgpu，避免与库内部的 wgpu 版本不一致。`cici::winit` 同理，可用于获取原始窗口、Android 入口类型等。
+通过 `cici::wgpu` 使用 wgpu，避免版本不一致。`cici::winit` 同理，可用于获取原始窗口、Android 入口类型等。

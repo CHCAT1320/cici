@@ -44,11 +44,14 @@ draw_text_ex(
         font_size: 36.0,
         color: GOLD,
         font: Some(font),
+        ..Default::default()
     },
 );
 ```
 
-`TextParams` 默认值：`font_size = 32.0`、`color = WHITE`、`font = None`（使用默认字体）。
+`TextParams` 还支持 `font_scale`、`font_scale_aspect`（横向比例）、`rotation`（弧度）和 `letter_spacing`（像素）。
+
+`TextParams` 默认值：`font_size = 32.0`、`color = WHITE`、`font = None`（使用默认字体）、`font_scale = 1.0`、`font_scale_aspect = 1.0`、`rotation = 0.0`、`letter_spacing = 0.0`。
 
 ## 字体来源
 

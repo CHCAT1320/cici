@@ -1,21 +1,79 @@
 # 系统与进阶
 
+## async main
+
+```rust
+use cici::*;
+
+#[cici::main("my game")]
+async fn main() {
+    loop {
+        clear_background(hex(0x0b1020));
+        draw_circle(mouse_x(), mouse_y(), 32.0, ORANGE);
+        next_frame().await;
+    }
+}
+```
+
+宏把 async 主体作为协程启动；`next_frame()` 等待下一帧，配合 `coroutine::start` 也可以启动额外协程。
+
 ## 窗口控制
 
 ```rust
 set_title("my game");
 set_window_size(1280.0, 720.0);
 set_window_position(100, 100);
+set_min_inner_size(640.0, 360.0);
+set_max_inner_size(3840.0, 2160.0);
+set_resizable(true);
+set_decorations(true);
+set_always_on_top(true);
 set_cursor_visible(false);
-set_cursor_grab(true);       // 锁定鼠标
+set_cursor_grab(true);
+set_cursor_icon(cici::winit::window::CursorIcon::Crosshair);
+set_pixel_perfect(true);
 
 let icon = Image::from_file("assets/icon.png")?;
 set_window_icon(&icon)?;
-
-request_quit();              // 结束事件循环
+request_quit();
 ```
 
-`window()` 返回 `Arc<winit::window::Window>`，可以直接调用 winit 的其余窗口方法。`quit_requested()` 可查询退出状态。
+显示器与文件拖放：
+
+```rust
+if let Some(monitor) = current_monitor() {
+    let size = monitor.size();
+}
+for path in dropped_files() {
+    println!("dropped {}", path.display());
+}
+if let Some(path) = hovered_file() {
+    println!("hovering {}", path.display());
+}
+```
+
+剪贴板：
+
+```rust
+cici::clipboard::set("hello")?;
+let text = cici::clipboard::get()?;
+```
+
+## 输入与诊断
+
+```rust
+let held = keys_down();
+let pressed = keys_pressed();
+let last = last_key_pressed();
+if super_down() { /* ... */ }
+
+println!(
+    "draw calls={} batches={} instances={} fps={}",
+    draw_calls(), batch_count(), instance_count(), fps()
+);
+```
+
+`with_input(|input| ...)` 可以访问完整 `InputState`。
 
 资源路径默认相对当前工作目录；统一设置资源目录：
 
@@ -67,7 +125,7 @@ coroutine::start(async {
 println!("active coroutines: {}", coroutine::active_count());
 ```
 
-协程在每帧开始时被轮询一次，可以调用全局绘制/输入函数。
+协程每帧推进一次，可以调用全局绘制/输入函数。
 
 ## 日期
 
@@ -112,3 +170,43 @@ if let Ok((len, addr)) = socket.recv_from(&mut buf) {
 ```
 
 WASM 目标不提供网络模块，请使用浏览器 WebSocket/WebRTC。
+
+WebSocket 客户端（桌面）：
+
+```rust
+let mut ws = network::WebSocket::connect("ws://127.0.0.1:8080")?;
+ws.send_text("hello")?;
+if let Some(message) = ws.read()? {
+    match message {
+        network::WebSocketMessage::Text(text) => println!("{text}"),
+        network::WebSocketMessage::Binary(data) => println!("{} bytes", data.len()),
+        _ => {}
+    }
+}
+```
+
+## 音频总音量
+
+```rust
+set_master_volume(0.8);
+let volume = master_volume();
+let mut music = load_music_with("assets/bgm.ogg", MusicParams {
+    playback_rate: 1.25, // 载入时变调/变速
+    ..Default::default()
+})?;
+```
+
+`Music::set_volume` 与音效 `play_volume` 会乘以总音量。载入时的 `playback_rate` 用于变调/变速。
+
+## Camera2D 离屏渲染
+
+```rust
+let rt = render_target(512, 512);
+set_camera(Camera2D::at(0.0, 0.0).with_render_target(rt.clone()));
+draw_scene();
+set_camera(Camera2D::default());
+
+draw_texture(rt.texture(), 40.0, 40.0, WHITE);
+```
+
+切换相机会把已绘制内容写入旧目标，因此同一帧内可以先画离屏、再切回屏幕。
