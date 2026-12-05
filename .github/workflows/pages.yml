@@ -43,7 +43,7 @@ jobs:
         run: npm run build
         working-directory: docs
         env:
-          DOCS_BASE: ${{ steps.pages.outputs.base_path }}/
+          DOCS_BASE: ${{ vars.DOCS_BASE || '/' }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
