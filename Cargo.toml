@@ -3,7 +3,7 @@ name = "cici"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
-description = "A powerful, easy-to-use game library for Rust with a unified wgpu renderer for Vulkan, OpenGL, DirectX 12, Metal and WebGPU."
+description = "A powerful, easy-to-use game library for Rust with a unified wgpu renderer (Vulkan/OpenGL/DX12/Metal/WebGPU) and low-latency sasa audio."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/cici-rs/cici"
 keywords = ["game", "graphics", "gamedev", "wgpu", "vulkan"]
@@ -34,6 +34,10 @@ name = "camera"
 path = "examples/camera.rs"
 
 [[example]]
+name = "audio"
+path = "examples/audio.rs"
+
+[[example]]
 name = "web"
 path = "examples/web.rs"
 
@@ -44,6 +48,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 fontdue = "0.9.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 web-time = "1"
+sasa = { git = "https://github.com/Mivik/sasa.git", rev = "4470cd7867f2fd4e0ef4800b27dfa993fc97afca", default-features = false, features = ["cpal"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 pollster = "1.0.1"
@@ -53,6 +58,7 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["console"] }
 console_error_panic_hook = "0.1"
+cpal = { version = "0.17.1", features = ["wasm-bindgen"] }
 
 [profile.dev]
 opt-level = 1

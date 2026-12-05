@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use winit::window::Window;
 
+use crate::audio::{Audio, Music, MusicParams, Sound};
 use crate::camera::Camera2D;
 use crate::color::Color;
 use crate::config::Config;
@@ -14,7 +15,7 @@ use crate::renderer::{
 };
 use crate::text::{Font, FontId};
 use crate::texture::Texture2D;
-use crate::Result;
+use crate::{msg, Result};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Time {
@@ -60,6 +61,8 @@ pub struct Graphics {
     fonts: Vec<Font>,
     default_font: Option<FontId>,
     warned_no_font: bool,
+    audio: Option<Audio>,
+    audio_failed: bool,
 }
 
 impl Graphics {
@@ -101,6 +104,8 @@ impl Graphics {
             fonts,
             default_font,
             warned_no_font: false,
+            audio: None,
+            audio_failed: false,
         })
     }
 
@@ -575,6 +580,69 @@ impl Graphics {
         for i in 1..points.len() - 1 {
             self.draw_triangle(points[0], points[i], points[i + 1], color);
         }
+    }
+
+    /// Lazily initializes and returns the audio engine.
+    ///
+    /// Returns `None` when no audio device is available. Initialization is
+    /// deferred until the first call so apps that do not use audio never touch
+    /// the device.
+    pub fn audio(&mut self) -> Option<&mut Audio> {
+        if self.audio.is_none() && !self.audio_failed {
+            match Audio::new() {
+                Ok(audio) => {
+                    crate::logging::info("[cici] audio ready");
+                    self.audio = Some(audio);
+                }
+                Err(err) => {
+                    crate::logging::error(&format!("[cici] audio unavailable: {err}"));
+                    self.audio_failed = true;
+                }
+            }
+        }
+        self.audio.as_mut()
+    }
+
+    fn audio_mut(&mut self) -> Result<&mut Audio> {
+        self.audio()
+            .ok_or_else(|| msg("audio is unavailable on this device"))
+    }
+
+    pub fn load_sound_from_bytes(&mut self, bytes: &[u8]) -> Result<Sound> {
+        self.audio_mut()?.load_sound(bytes.to_vec())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn load_sound(&mut self, path: impl AsRef<Path>) -> Result<Sound> {
+        let bytes = std::fs::read(path)?;
+        self.load_sound_from_bytes(&bytes)
+    }
+
+    pub fn load_music_from_bytes(&mut self, bytes: &[u8]) -> Result<Music> {
+        self.load_music_from_bytes_with(bytes, MusicParams::default())
+    }
+
+    pub fn load_music_from_bytes_with(
+        &mut self,
+        bytes: &[u8],
+        params: MusicParams,
+    ) -> Result<Music> {
+        self.audio_mut()?.load_music(bytes.to_vec(), params)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn load_music(&mut self, path: impl AsRef<Path>) -> Result<Music> {
+        self.load_music_with(path, MusicParams::default())
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn load_music_with(
+        &mut self,
+        path: impl AsRef<Path>,
+        params: MusicParams,
+    ) -> Result<Music> {
+        let bytes = std::fs::read(path)?;
+        self.load_music_from_bytes_with(&bytes, params)
     }
 
     #[cfg(not(target_family = "wasm"))]

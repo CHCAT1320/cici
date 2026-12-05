@@ -1,12 +1,13 @@
-﻿//! # cici
+//! # cici
 //!
 //! A small, fast and easy-to-use game library for Rust.
 //!
 //! `cici` renders every 2D primitive (rectangles, rounded rectangles, circles,
 //! lines, triangles, textures and text) through a single instanced draw pipeline
-//! built on top of [`wgpu`]. The same code runs on **Vulkan**, **OpenGL/GLES**,
-//! **DirectX 12**, **Metal** and browser **WebGPU**, and the backend can be
-//! selected with [`Backend`].
+//! built on top of [`wgpu`], and plays low-latency audio through
+//! [`sasa`](https://github.com/Mivik/sasa). The same code runs on **Vulkan**,
+//! **OpenGL/GLES**, **DirectX 12**, **Metal** and browser **WebGPU**, and the
+//! backend can be selected with [`Backend`].
 //!
 //! ## Quick start
 //!
@@ -26,6 +27,17 @@
 //!     });
 //! }
 //! ```
+//!
+//! ## Audio
+//!
+//! [`Graphics::audio`] lazily starts a [sasa](https://github.com/Mivik/sasa)
+//! mixer (cpal backend). Load clips with `load_sound_from_bytes` /
+//! `load_music_from_bytes` (or the path-based `load_sound` / `load_music` on
+//! desktop) and control playback with [`Sound::play_volume`] and [`Music`]
+//! (`play`, `pause`, `fade_in`, `fade_out`, `seek`, `set_low_pass`).
+//! WAV/MP3/AAC/FLAC/OGG decoding is handled by symphonia. The mixer starts on
+//! first use; on the web, browsers require a user gesture before audio can
+//! begin playing.
 //!
 //! Set the backend explicitly with
 //! `Config::default().with_backend(Backend::Vulkan)` or
@@ -68,6 +80,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 mod app;
+mod audio;
 mod camera;
 mod color;
 mod config;
@@ -86,6 +99,7 @@ mod web;
 pub use app::{run, run_state};
 #[cfg(target_os = "android")]
 pub use app::{run_android, run_state_android};
+pub use audio::{Audio, Music, MusicParams, Sound};
 pub use camera::Camera2D;
 pub use color::*;
 pub use config::{Backend, Config};
@@ -94,9 +108,9 @@ pub use input::{InputState, Key, MouseButton};
 pub use math::{vec2, Rect, Vec2};
 pub use text::FontId;
 pub use texture::Texture2D;
-pub use wgpu;
 #[cfg(target_family = "wasm")]
 pub use web::{run, run_state};
+pub use wgpu;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync + 'static>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -104,4 +118,3 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn msg(message: impl Into<String>) -> Error {
     std::io::Error::new(std::io::ErrorKind::Other, message.into()).into()
 }
-
