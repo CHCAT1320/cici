@@ -212,6 +212,21 @@ impl MouseButton {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    Started,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Touch {
+    pub id: u64,
+    pub phase: TouchPhase,
+    pub position: Vec2,
+}
+
 #[derive(Debug, Default)]
 pub struct InputState {
     keys_down: HashSet<Key>,
@@ -227,6 +242,7 @@ pub struct InputState {
     ctrl: bool,
     alt: bool,
     super_key: bool,
+    touches: Vec<Touch>,
 }
 
 impl InputState {
@@ -280,6 +296,14 @@ impl InputState {
         self.typed.push(c);
     }
 
+    pub(crate) fn on_touch(&mut self, id: u64, phase: TouchPhase, position: Vec2) {
+        self.touches.push(Touch {
+            id,
+            phase,
+            position,
+        });
+    }
+
     pub(crate) fn clear(&mut self) {
         self.keys_down.clear();
         self.keys_pressed.clear();
@@ -300,6 +324,7 @@ impl InputState {
         self.mouse_released.clear();
         self.wheel = Vec2::ZERO;
         self.typed.clear();
+        self.touches.clear();
     }
 
     #[inline]
@@ -379,5 +404,17 @@ impl InputState {
 
     pub fn keys_down(&self) -> impl Iterator<Item = Key> + '_ {
         self.keys_down.iter().copied()
+    }
+
+    pub fn touches(&self) -> &[Touch] {
+        &self.touches
+    }
+
+    pub fn touch_position(&self, id: u64) -> Option<Vec2> {
+        self.touches
+            .iter()
+            .rev()
+            .find(|touch| touch.id == id)
+            .map(|touch| touch.position)
     }
 }

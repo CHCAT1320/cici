@@ -12,6 +12,13 @@
 | `dpi_scale()` | `f32` | DPI 缩放 |
 | `window()` | `Arc<winit::window::Window>` | 原始窗口 |
 | `set_title(&str)` | `()` | 设置标题 |
+| `set_window_size(w, h)` | `()` | 逻辑尺寸 |
+| `set_window_position(x, y)` | `()` | 物理坐标 |
+| `set_cursor_visible(bool)` | `()` | 光标显示 |
+| `set_cursor_grab(bool)` | `()` | 锁定/释放鼠标 |
+| `set_window_icon(&Image)` | `Result<()>` | 设置图标 |
+| `request_quit()` / `quit_requested()` | `()` / `bool` | 请求退出 |
+| `set_pc_assets_folder(path)` | `()` | 资源根目录 |
 | `dt()` | `f32` | 本帧时间步长（秒） |
 | `elapsed()` / `time()` | `f32` | 启动至今（秒） |
 | `frame_count()` | `u64` | 帧计数 |
@@ -39,6 +46,8 @@
 | `mouse_wheel()` | 本帧滚轮 |
 | `typed_text()` | 本帧可打印字符 |
 | `shift_down()` / `ctrl_down()` / `alt_down()` / `super_down()` | 修饰键 |
+| `touches()` | 本帧 `Vec<Touch>` |
+| `touch_position(id)` | `Option<Vec2>` |
 
 ## 形状
 
@@ -53,9 +62,25 @@
 | `draw_rounded_rectangle_rotated(x, y, w, h, radius, rotation, color)` | 旋转圆角矩形 |
 | `draw_circle(x, y, radius, color)` | 圆 |
 | `draw_circle_lines(x, y, radius, thickness, color)` | 圆环 |
+| `draw_ellipse(x, y, rx, ry, color)` | 椭圆 |
+| `draw_ellipse_lines(x, y, rx, ry, thickness, color)` | 椭圆描边 |
+| `draw_arc(center, radius, start, end, segments, thickness, color)` | 圆弧 |
+| `draw_ring(center, radius, thickness, color)` | 圆环 |
 | `draw_line(x1, y1, x2, y2, thickness, color)` | 圆头线段 |
+| `draw_polyline(points: &[Vec2], thickness, color)` | 折线 |
 | `draw_triangle(a: Vec2, b: Vec2, c: Vec2, color)` | 三角形 |
+| `draw_triangle_lines(a, b, c, thickness, color)` | 三角形描边 |
 | `draw_polygon(points: &[Vec2], color)` | 凸多边形（扇形三角化） |
+| `draw_polygon_lines(points: &[Vec2], thickness, color)` | 多边形描边 |
+
+## 裁剪与视口
+
+| 方法 | 说明 |
+| --- | --- |
+| `set_scissor(x, y, w, h)` | 按实例裁剪，可与批处理共存 |
+| `clear_scissor()` | 取消裁剪 |
+| `set_viewport(x, y, w, h)` | 把整个画面缩放到视口 |
+| `clear_viewport()` | 恢复全屏投影 |
 
 ## 纹理
 
@@ -64,11 +89,18 @@
 | `load_texture(path)` | 从文件加载（桌面） |
 | `load_texture_from_bytes(&[u8])` | 从内存加载 PNG / JPEG |
 | `create_texture(w, h, &[u8])` | 从 RGBA8 创建，长度需为 `w*h*4` |
+| `texture_from_image(&Image)` | Image 上传为纹理 |
 | `texture_from_wgpu(wgpu::Texture)` | 包装自定义 wgpu 纹理 |
 | `generate_texture(w, h, f)` | 程序生成，`f(x, y) -> Color` |
 | `draw_texture(&Texture2D, x, y, color)` | 按原始尺寸绘制 |
 | `draw_texture_ex(&Texture2D, x, y, w, h, rotation, color)` | 指定尺寸与旋转 |
 | `draw_texture_rect(&Texture2D, dest: Rect, source: Rect, color)` | 源矩形（像素） |
+| `draw_texture_params(&Texture2D, x, y, color, DrawTextureParams)` | 翻转、轴心、源矩形、旋转 |
+| `render_target(w, h)` | 创建 `RenderTarget` |
+| `set_render_target(&RenderTarget)` | 后续绘制进入目标 |
+| `clear_render_target()` | 恢复窗口输出 |
+| `read_texture(&Texture2D)` | 同步读回 `Image` |
+| `get_screen_data()` | 当前帧截图 `Image` |
 
 ## 文本
 
@@ -83,11 +115,13 @@
 | `set_default_font(FontId)` | 设置默认字体 |
 | `default_font()` | 当前默认字体 |
 
+`TextParams`：`font_size`、`color`、`font`、`font_scale`、`font_scale_aspect`、`rotation`、`letter_spacing`。
+
 ## 音频
 
 | 方法 | 说明 |
 | --- | --- |
-| `audio()` | `Option<&mut Audio>`，首次调用时初始化 |
+| `with_audio(f)` | `Option<R>`，首次调用时初始化音频 |
 | `load_sound(path)` | 从文件加载音效（桌面） |
 | `load_sound_from_bytes(&[u8])` | 从内存加载音效 |
 | `load_music(path)` | 从文件加载音乐（桌面） |
@@ -95,13 +129,29 @@
 | `load_music_from_bytes(&[u8])` | 从内存加载音乐 |
 | `load_music_from_bytes_with(&[u8], MusicParams)` | 指定参数 |
 
+## 3D
+
+| 方法 | 说明 |
+| --- | --- |
+| `set_camera_3d(Camera3D)` | 启用 3D 相机 |
+| `camera_3d()` | 当前 3D 相机 |
+| `project_3d(Vec3)` | 投影到屏幕坐标 |
+| `draw_line_3d(a, b, color)` | 线段 |
+| `draw_triangle_3d(a, b, c, color)` | 三角形 |
+| `draw_cube(center, size, color)` / `draw_cube_wires(...)` | 立方体 |
+| `draw_sphere(center, radius, color)` | 球体 |
+| `draw_plane(center, size, color)` | XZ 平面 |
+| `load_model(path)` / `load_model_from_bytes(&[u8])` | OBJ 模型 |
+| `draw_model(&model, position, scale, color)` | 绘制模型 |
+
 ## wgpu 互操作
 
 | 方法 | 返回 |
 | --- | --- |
-| `wgpu_device()` | `&wgpu::Device` |
-| `wgpu_queue()` | `&wgpu::Queue` |
+| `wgpu_device()` | `wgpu::Device`（克隆句柄） |
+| `wgpu_queue()` | `wgpu::Queue`（克隆句柄） |
 | `surface_format()` | `wgpu::TextureFormat` |
 | `texture_from_wgpu(wgpu::Texture)` | 包装成 `Texture2D` |
+| `on_render_pass(f)` | 当前帧额外的 wgpu pass |
 
 详见 [wgpu 互操作](/api/wgpu)。

@@ -26,6 +26,7 @@ where
 {
     run_impl(config, move |gfx| {
         let _guard = crate::api::enter(gfx);
+        crate::coroutine::run();
         update();
     });
 }
@@ -103,6 +104,7 @@ pub fn run_android<F>(
 {
     run_android_graphics(config, android_app, move |gfx| {
         let _guard = crate::api::enter(gfx);
+        crate::coroutine::run();
         update();
     });
 }
@@ -371,6 +373,12 @@ where
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(gfx) = &self.gfx {
+            if gfx.quit_requested() {
+                event_loop.exit();
+                return;
+            }
+        }
         if self.hidden() {
             self.draw_frame();
             event_loop.set_control_flow(ControlFlow::WaitUntil(

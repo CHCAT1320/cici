@@ -179,8 +179,12 @@ impl Font {
         x: f32,
         y: f32,
         size: f32,
+        aspect: f32,
+        rotation: f32,
+        letter_spacing: f32,
         color: Color,
         view: ViewTransform,
+        clip: [f32; 4],
     ) {
         let px = size.max(1.0).round();
         let line_metrics = match self.data.horizontal_line_metrics(px) {
@@ -191,24 +195,31 @@ impl Font {
         let color = color.to_array();
 
         for line in text.split('\n') {
-            let mut pen = x;
+            let mut pen = 0.0;
             for ch in line.chars() {
                 if ch == '\r' {
                     continue;
                 }
                 if ch == '\t' {
-                    pen += self.advance(' ', px) * 4.0;
+                    pen += self.advance(' ', px) * 4.0 * aspect + letter_spacing;
                     continue;
                 }
 
                 match self.glyph(renderer, ch, px) {
                     Some(g) => {
                         if g.width > 0.0 && g.height > 0.0 {
-                            let gx = pen + g.xmin;
+                            let gx = pen + g.xmin * aspect;
                             let gy = baseline - g.ymin - g.height;
-                            let center =
-                                view.point(Vec2::new(gx + g.width * 0.5, gy + g.height * 0.5));
-                            let glyph_size = view.size(Vec2::new(g.width, g.height));
+                            let local = Vec2::new(
+                                gx + g.width * aspect * 0.5 - x,
+                                gy + g.height * 0.5 - y,
+                            );
+                            let cs = rotation.cos();
+                            let sn = rotation.sin();
+                            let rotated =
+                                Vec2::new(local.x * cs - local.y * sn, local.x * sn + local.y * cs);
+                            let center = view.point(Vec2::new(x, y) + rotated);
+                            let glyph_size = view.size(Vec2::new(g.width * aspect, g.height));
                             renderer.push(
                                 &g.texture,
                                 Instance {
@@ -220,13 +231,14 @@ impl Font {
                                     radius: 0.0,
                                     kind: KIND_TEXTURE,
                                     border: 0.0,
-                                    rotation: view.rotation,
+                                    rotation: rotation + view.rotation,
+                                    clip,
                                 },
                             );
                         }
-                        pen += g.advance;
+                        pen += g.advance * aspect + letter_spacing;
                     }
-                    None => pen += px * 0.5,
+                    None => pen += px * 0.5 * aspect + letter_spacing,
                 }
             }
             baseline += line_metrics.new_line_size;

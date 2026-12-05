@@ -59,6 +59,13 @@
 //! are [`AntiAliasing::None`], [`AntiAliasing::Sdf`] (default) and
 //! [`AntiAliasing::Msaa4`].
 //!
+//! Beyond the core 2D API, cici provides [`Image`] pixel access and PNG
+//! export, per-texture [`FilterMode`] / [`WrapMode`], [`DrawTextureParams`]
+//! (flip/pivot), [`RenderTarget`] offscreen rendering, an immediate-mode
+//! [`ui`] module, [`Camera3D`] primitives, [`coroutine`] tasks, [`date`]
+//! helpers and a desktop [`network`] module. Use [`on_render_pass`] to add
+//! custom wgpu pipelines.
+//!
 //! ## Web / WebGPU
 //!
 //! The same renderer targets the browser. Build for
@@ -98,16 +105,25 @@ mod app;
 mod api;
 mod audio;
 mod camera;
+mod camera3d;
 mod color;
 mod config;
+pub mod coroutine;
+pub mod date;
 mod events;
 mod graphics;
+mod image;
 mod input;
 mod logging;
 mod math;
+mod model;
+#[cfg(not(target_family = "wasm"))]
+pub mod network;
+mod path;
 mod renderer;
 mod text;
 mod texture;
+pub mod ui;
 #[cfg(target_family = "wasm")]
 mod web;
 
@@ -121,13 +137,19 @@ pub use app::{run_android, run_android_graphics, run_state_android, run_state_an
 pub use api::*;
 pub use audio::{Audio, Music, MusicParams, Sound};
 pub use camera::Camera2D;
+pub use camera3d::Camera3D;
 pub use color::*;
 pub use config::{AntiAliasing, Backend, Config};
 pub use graphics::{Graphics, TextMeasure, TextParams, Time};
-pub use input::{InputState, Key, MouseButton};
-pub use math::{vec2, Rect, Vec2};
+pub use image::Image;
+pub use input::{InputState, Key, MouseButton, Touch, TouchPhase};
+pub use math::{vec2, vec3, Rect, Vec2, Vec3};
+pub use model::Model;
+#[cfg(not(target_family = "wasm"))]
+pub use path::{load_file, load_string};
+pub use path::{load_file_async, load_string_async, set_pc_assets_folder};
 pub use text::FontId;
-pub use texture::Texture2D;
+pub use texture::{DrawTextureParams, FilterMode, RenderTarget, Texture2D, WrapMode};
 #[cfg(target_family = "wasm")]
 pub use web::{
     run, run_graphics, run_graphics_with, run_state, run_state_graphics,

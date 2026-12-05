@@ -14,6 +14,7 @@ pub use winit;
 | `surface_format()` | 交换链格式 |
 | `texture_from_wgpu(tex)` | 包装成 `Texture2D` 供 `draw_texture` 使用 |
 | `Texture2D::wgpu_texture()` | 取得底层 `wgpu::Texture` |
+| `on_render_pass(f)` | 当前帧主渲染之后插入自定义 wgpu pass |
 
 ## 自定义离屏渲染
 
@@ -76,8 +77,9 @@ draw_texture(&tex, 100.0, 100.0, WHITE);
 
 - `wgpu_device()` / `wgpu_queue()` 可以直接创建 buffer、bind group、compute pipeline，并提交计算。
 - `texture_from_wgpu()` 要求纹理是**可过滤的 2D 颜色纹理**（如 `Rgba8Unorm`），且带有 `TEXTURE_BINDING` usage。
-- `Texture2D::wgpu_texture()` 可用于自定义拷贝或写入；注意 cici 通过 `create_texture` 创建的颜色纹理默认不带 `RENDER_ATTACHMENT`，不能直接作为渲染目标。
-- 当前没有开放“帧内 RenderPass 回调”。推荐路径是离屏渲染 → 包装为 `Texture2D` → 用 `draw_texture` 合成，这样绘制顺序、相机与批处理仍然由 cici 管理。
+- `Texture2D::wgpu_texture()` 可用于自定义拷贝或写入；`create_texture` 创建的纹理已带 `RENDER_ATTACHMENT | COPY_SRC`。
+- `on_render_pass(|device, queue, view, encoder| ...)` 可以在当前帧、当前目标（窗口或 RenderTarget）上执行自己的 wgpu 管线，适合自定义 shader 与后处理。
+- 简单离屏可用 `render_target(w, h)` + `set_render_target`，不必手动管理纹理。
 
 ## 版本一致性
 

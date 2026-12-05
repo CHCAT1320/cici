@@ -34,10 +34,13 @@ export default defineConfig({
           text: '核心功能',
           items: [
             { text: '渲染与绘制', link: '/guide/rendering' },
+            { text: '纹理与图像', link: '/guide/textures' },
             { text: '文本', link: '/guide/text' },
             { text: '输入', link: '/guide/input' },
             { text: '相机', link: '/guide/camera' },
-            { text: '音频', link: '/guide/audio' }
+            { text: '3D', link: '/guide/3d' },
+            { text: '音频', link: '/guide/audio' },
+            { text: '即时 UI', link: '/guide/ui' }
           ]
         },
         {
@@ -45,6 +48,7 @@ export default defineConfig({
           items: [
             { text: 'WebGPU / WASM', link: '/guide/web' },
             { text: '跨平台与后端', link: '/guide/platforms' },
+            { text: '系统与进阶', link: '/guide/advanced' },
             { text: '常见问题', link: '/guide/faq' }
           ]
         }

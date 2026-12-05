@@ -293,6 +293,7 @@ dependencies = [
  "cpal",
  "fontdue",
  "image",
+ "js-sys",
  "pollster",
  "sasa",
  "wasm-bindgen",

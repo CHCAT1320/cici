@@ -1,15 +1,16 @@
 use std::cell::Cell;
-#[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
 
-use winit::window::{Fullscreen, Window};
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::window::{CursorGrabMode, Fullscreen, Icon, Window};
 
 use crate::audio::{Audio, Music, MusicParams, Sound};
 use crate::camera::Camera2D;
 use crate::color::Color;
 use crate::graphics::{Graphics, TextMeasure, TextParams};
+use crate::image::Image;
 use crate::input::{Key, MouseButton};
 use crate::math::{Rect, Vec2};
 use crate::text::FontId;
@@ -138,6 +139,14 @@ pub fn set_camera(camera: Camera2D) {
     with((), |g| g.set_camera(camera));
 }
 
+pub fn set_camera_3d(camera: crate::Camera3D) {
+    with((), |g| g.set_camera_3d(camera));
+}
+
+pub fn camera_3d() -> Option<crate::Camera3D> {
+    with(None, |g| g.camera_3d().copied())
+}
+
 pub fn set_default_camera() {
     with((), |g| g.set_default_camera());
 }
@@ -188,6 +197,14 @@ pub fn is_mouse_button_released(button: MouseButton) -> bool {
 
 pub fn typed_text() -> String {
     with(String::new(), |g| g.typed_text().to_string())
+}
+
+pub fn touches() -> Vec<crate::input::Touch> {
+    with(Vec::new(), |g| g.input().touches().to_vec())
+}
+
+pub fn touch_position(id: u64) -> Option<Vec2> {
+    with(None, |g| g.input().touch_position(id))
 }
 
 pub fn shift_down() -> bool {
@@ -272,6 +289,69 @@ pub fn draw_circle_lines(x: f32, y: f32, radius: f32, thickness: f32, color: Col
     with((), |g| g.draw_circle_lines(x, y, radius, thickness, color));
 }
 
+pub fn draw_ellipse(x: f32, y: f32, rx: f32, ry: f32, color: Color) {
+    with((), |g| g.draw_ellipse(x, y, rx, ry, color));
+}
+
+pub fn draw_ellipse_lines(
+    x: f32,
+    y: f32,
+    rx: f32,
+    ry: f32,
+    thickness: f32,
+    color: Color,
+) {
+    with((), |g| {
+        g.draw_ellipse_lines(x, y, rx, ry, thickness, color)
+    });
+}
+
+pub fn draw_arc(
+    center: Vec2,
+    radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    segments: u32,
+    thickness: f32,
+    color: Color,
+) {
+    with((), |g| {
+        g.draw_arc(
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            segments,
+            thickness,
+            color,
+        )
+    });
+}
+
+pub fn draw_ring(center: Vec2, radius: f32, thickness: f32, color: Color) {
+    with((), |g| g.draw_ring(center, radius, thickness, color));
+}
+
+pub fn draw_polyline(points: &[Vec2], thickness: f32, color: Color) {
+    with((), |g| g.draw_polyline(points, thickness, color));
+}
+
+pub fn set_scissor(x: f32, y: f32, w: f32, h: f32) {
+    with((), |g| g.set_scissor(x, y, w, h));
+}
+
+pub fn clear_scissor() {
+    with((), |g| g.clear_scissor());
+}
+
+pub fn set_viewport(x: f32, y: f32, w: f32, h: f32) {
+    with((), |g| g.set_viewport(x, y, w, h));
+}
+
+pub fn clear_viewport() {
+    with((), |g| g.clear_viewport());
+}
+
 pub fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
     with((), |g| g.draw_line(x1, y1, x2, y2, thickness, color));
 }
@@ -280,8 +360,55 @@ pub fn draw_triangle(a: Vec2, b: Vec2, c: Vec2, color: Color) {
     with((), |g| g.draw_triangle(a, b, c, color));
 }
 
+pub fn draw_triangle_lines(a: Vec2, b: Vec2, c: Vec2, thickness: f32, color: Color) {
+    with((), |g| g.draw_triangle_lines(a, b, c, thickness, color));
+}
+
 pub fn draw_polygon(points: &[Vec2], color: Color) {
     with((), |g| g.draw_polygon(points, color));
+}
+
+pub fn draw_polygon_lines(points: &[Vec2], thickness: f32, color: Color) {
+    with((), |g| g.draw_polygon_lines(points, thickness, color));
+}
+
+pub fn draw_line_3d(start: crate::Vec3, end: crate::Vec3, color: Color) {
+    with((), |g| g.draw_line_3d(start, end, color));
+}
+
+pub fn draw_triangle_3d(a: crate::Vec3, b: crate::Vec3, c: crate::Vec3, color: Color) {
+    with((), |g| g.draw_triangle_3d(a, b, c, color));
+}
+
+pub fn draw_cube(center: crate::Vec3, size: crate::Vec3, color: Color) {
+    with((), |g| g.draw_cube(center, size, color));
+}
+
+pub fn draw_cube_wires(center: crate::Vec3, size: crate::Vec3, color: Color) {
+    with((), |g| g.draw_cube_wires(center, size, color));
+}
+
+pub fn draw_sphere(center: crate::Vec3, radius: f32, color: Color) {
+    with((), |g| g.draw_sphere(center, radius, color));
+}
+
+pub fn draw_plane(center: crate::Vec3, size: Vec2, color: Color) {
+    with((), |g| g.draw_plane(center, size, color));
+}
+
+pub fn draw_model(model: &crate::Model, position: crate::Vec3, scale: f32, color: Color) {
+    with((), |g| g.draw_model(model, position, scale, color));
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn load_model(path: impl AsRef<Path>) -> crate::Result<crate::Model> {
+    crate::Model::load(path)
+}
+
+pub fn load_model_from_bytes(bytes: &[u8]) -> crate::Result<crate::Model> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|err| crate::msg(format!("model is not utf-8: {err}")))?;
+    crate::Model::from_obj(text)
 }
 
 pub fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
@@ -312,6 +439,16 @@ pub fn draw_texture_rect(texture: &Texture2D, dest: Rect, source: Rect, color: C
     with((), |g| g.draw_texture_rect(texture, dest, source, color));
 }
 
+pub fn draw_texture_params(
+    texture: &Texture2D,
+    x: f32,
+    y: f32,
+    color: Color,
+    params: crate::texture::DrawTextureParams,
+) {
+    with((), |g| g.draw_texture_params(texture, x, y, color, params));
+}
+
 pub fn measure_text(text: &str, size: f32) -> TextMeasure {
     with(TextMeasure::default(), |g| g.measure_text(text, size))
 }
@@ -322,6 +459,48 @@ pub fn measure_text_ex(text: &str, size: f32, font: FontId) -> TextMeasure {
 
 pub fn window() -> Arc<Window> {
     current(|g| g.window_arc())
+}
+
+pub fn set_window_size(width: f32, height: f32) {
+    let _ = window().request_inner_size(LogicalSize::new(width, height));
+}
+
+pub fn set_window_position(x: i32, y: i32) {
+    window().set_outer_position(PhysicalPosition::new(x, y));
+}
+
+pub fn set_cursor_visible(visible: bool) {
+    window().set_cursor_visible(visible);
+}
+
+pub fn set_cursor_grab(locked: bool) {
+    let window = window();
+    if locked {
+        if window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
+            let _ = window.set_cursor_grab(CursorGrabMode::Confined);
+        }
+    } else {
+        let _ = window.set_cursor_grab(CursorGrabMode::None);
+    }
+}
+
+pub fn set_window_icon(image: &Image) -> crate::Result<()> {
+    let icon = Icon::from_rgba(
+        image.as_rgba8().to_vec(),
+        image.width(),
+        image.height(),
+    )
+    .map_err(|err| crate::msg(format!("invalid window icon: {err}")))?;
+    window().set_window_icon(Some(icon));
+    Ok(())
+}
+
+pub fn request_quit() {
+    with((), |g| g.request_quit());
+}
+
+pub fn quit_requested() -> bool {
+    with(false, |g| g.quit_requested())
 }
 
 pub fn set_fullscreen(fullscreen: bool) {
@@ -349,6 +528,52 @@ pub fn surface_format() -> wgpu::TextureFormat {
 
 pub fn texture_from_wgpu(texture: wgpu::Texture) -> Texture2D {
     current(|g| g.texture_from_wgpu(texture))
+}
+
+pub fn texture_from_image(image: &Image) -> Texture2D {
+    current(|g| g.create_texture(image.width(), image.height(), image.as_rgba8()))
+}
+
+pub fn render_target(width: u32, height: u32) -> crate::RenderTarget {
+    current(|g| g.create_render_target(width, height))
+}
+
+pub fn set_render_target(target: &crate::RenderTarget) {
+    with((), |g| g.set_render_target(Some(target)));
+}
+
+pub fn clear_render_target() {
+    with((), |g| g.clear_render_target());
+}
+
+pub fn read_texture(texture: &Texture2D) -> crate::Result<Image> {
+    with(
+        Err(crate::msg(
+            "[cici] read_texture called outside a cici frame",
+        )),
+        |g| g.read_texture(texture),
+    )
+}
+
+pub fn get_screen_data() -> crate::Result<Image> {
+    with(
+        Err(crate::msg(
+            "[cici] get_screen_data called outside a cici frame",
+        )),
+        |g| g.get_screen_data(),
+    )
+}
+
+pub fn on_render_pass<F>(callback: F)
+where
+    F: FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &wgpu::TextureView,
+            &mut wgpu::CommandEncoder,
+        ) + 'static,
+{
+    with((), |g| g.on_render_pass(callback));
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -423,4 +648,24 @@ pub fn load_music_from_bytes_with(
     params: MusicParams,
 ) -> crate::Result<Music> {
     result(|g| g.load_music_from_bytes_with(bytes, params))
+}
+
+pub async fn load_texture_async(path: impl AsRef<Path>) -> crate::Result<Texture2D> {
+    let bytes = crate::path::load_file_async(path).await?;
+    load_texture_from_bytes(&bytes)
+}
+
+pub async fn load_font_async(path: impl AsRef<Path>) -> crate::Result<FontId> {
+    let bytes = crate::path::load_file_async(path).await?;
+    load_font_from_bytes(bytes)
+}
+
+pub async fn load_sound_async(path: impl AsRef<Path>) -> crate::Result<Sound> {
+    let bytes = crate::path::load_file_async(path).await?;
+    load_sound_from_bytes(&bytes)
+}
+
+pub async fn load_music_async(path: impl AsRef<Path>) -> crate::Result<Music> {
+    let bytes = crate::path::load_file_async(path).await?;
+    load_music_from_bytes(&bytes)
 }

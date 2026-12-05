@@ -44,6 +44,23 @@ pub(crate) fn handle_input(gfx: &mut Graphics, event: &WindowEvent) {
             };
             gfx.input_mut().add_wheel(delta);
         }
+        WindowEvent::Touch(touch) => {
+            let dpi = gfx.dpi_scale();
+            let phase = match touch.phase {
+                winit::event::TouchPhase::Started => crate::input::TouchPhase::Started,
+                winit::event::TouchPhase::Moved => crate::input::TouchPhase::Moved,
+                winit::event::TouchPhase::Ended => crate::input::TouchPhase::Ended,
+                winit::event::TouchPhase::Cancelled => crate::input::TouchPhase::Cancelled,
+            };
+            gfx.input_mut().on_touch(
+                touch.id,
+                phase,
+                Vec2::new(
+                    touch.location.x as f32 / dpi,
+                    touch.location.y as f32 / dpi,
+                ),
+            );
+        }
         WindowEvent::Focused(false) => {
             gfx.input_mut().clear();
         }

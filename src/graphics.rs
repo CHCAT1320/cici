@@ -1,20 +1,23 @@
 #[cfg(not(target_family = "wasm"))]
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use winit::window::Window;
 
 use crate::audio::{Audio, Music, MusicParams, Sound};
 use crate::camera::Camera2D;
+use crate::camera3d::Camera3D;
 use crate::color::Color;
 use crate::config::Config;
 use crate::input::{InputState, Key, MouseButton};
-use crate::math::{Rect, Vec2, ViewTransform};
+use crate::math::{Rect, Vec2, Vec3, ViewTransform};
 use crate::renderer::{
-    Globals, Instance, Renderer, KIND_CIRCLE, KIND_ROUND_RECT, KIND_TEXTURE, KIND_TRIANGLE,
+    Globals, Instance, Renderer, KIND_CIRCLE, KIND_ELLIPSE, KIND_ROUND_RECT, KIND_TEXTURE,
+    KIND_TRIANGLE,
 };
 use crate::text::{Font, FontId};
-use crate::texture::Texture2D;
+use crate::texture::{RenderTarget, Texture2D};
 use crate::{msg, Result};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -30,6 +33,14 @@ pub struct TextParams {
     pub font_size: f32,
     pub color: Color,
     pub font: Option<FontId>,
+    /// Additional uniform scale applied to `font_size`.
+    pub font_scale: f32,
+    /// Horizontal scale relative to the vertical scale.
+    pub font_scale_aspect: f32,
+    /// Rotation around the text origin, in radians.
+    pub rotation: f32,
+    /// Extra spacing between glyphs, in pixels.
+    pub letter_spacing: f32,
 }
 
 impl Default for TextParams {
@@ -38,6 +49,10 @@ impl Default for TextParams {
             font_size: 32.0,
             color: Color::WHITE,
             font: None,
+            font_scale: 1.0,
+            font_scale_aspect: 1.0,
+            rotation: 0.0,
+            letter_spacing: 0.0,
         }
     }
 }
@@ -54,6 +69,7 @@ pub struct Graphics {
     input: InputState,
     time: Time,
     camera: Option<Camera2D>,
+    camera3d: Option<Camera3D>,
     screen_w: f32,
     screen_h: f32,
     dpi: f32,
@@ -64,6 +80,10 @@ pub struct Graphics {
     warned_no_font: bool,
     audio: Option<Audio>,
     audio_failed: bool,
+    quit_requested: Arc<AtomicBool>,
+    render_target: Option<Texture2D>,
+    clip: [f32; 4],
+    viewport: Option<Rect>,
 }
 
 impl Graphics {
@@ -98,6 +118,7 @@ impl Graphics {
             input: InputState::default(),
             time: Time::default(),
             camera: None,
+            camera3d: None,
             screen_w,
             screen_h,
             dpi,
@@ -108,6 +129,10 @@ impl Graphics {
             warned_no_font: false,
             audio: None,
             audio_failed: false,
+            quit_requested: Arc::new(AtomicBool::new(false)),
+            render_target: None,
+            clip: [-1.0, -1.0, 1.0, 1.0],
+            viewport: None,
         })
     }
 
@@ -128,7 +153,10 @@ impl Graphics {
     pub(crate) fn present(&mut self) -> Result<()> {
         let globals = self.make_globals();
         let clear = self.clear_color;
-        let result = self.renderer.present(clear, globals);
+        let result = match self.render_target.clone() {
+            Some(target) => self.renderer.render_to_texture(&target.0, clear, globals),
+            None => self.renderer.present(clear, globals),
+        };
         self.input.end_frame();
         result
     }
@@ -144,9 +172,17 @@ impl Graphics {
     fn make_globals(&self) -> Globals {
         let w = self.screen_w.max(1.0);
         let h = self.screen_h.max(1.0);
+        let (vx, vy, vw, vh) = match self.viewport {
+            Some(rect) => (rect.x, rect.y, rect.w.max(1.0), rect.h.max(1.0)),
+            None => (0.0, 0.0, w, h),
+        };
+        let scale_x = 2.0 * vw / (w * w);
+        let scale_y = -2.0 * vh / (h * h);
+        let offset_x = 2.0 * vx / w - 1.0;
+        let offset_y = 1.0 - 2.0 * vy / h;
         Globals {
-            row0: [2.0 / w, 0.0, -1.0, 0.0],
-            row1: [0.0, -2.0 / h, 1.0, 0.0],
+            row0: [scale_x, 0.0, offset_x, 0.0],
+            row1: [0.0, scale_y, offset_y, 0.0],
             params: [
                 if self.renderer.srgb() { 1.0 } else { 0.0 },
                 if self.sdf_aa { 1.0 } else { 0.0 },
@@ -192,6 +228,7 @@ impl Graphics {
             kind,
             border: border * view.scale,
             rotation: rotation + view.rotation,
+            clip: self.clip,
         });
     }
 
@@ -205,6 +242,49 @@ impl Graphics {
 
     pub fn set_title(&self, title: &str) {
         self.window.set_title(title);
+    }
+
+    pub fn request_quit(&self) {
+        self.quit_requested.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn quit_requested(&self) -> bool {
+        self.quit_requested.load(Ordering::Acquire)
+    }
+
+    fn rect_to_ndc(&self, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
+        let sw = self.screen_w.max(1.0);
+        let sh = self.screen_h.max(1.0);
+        [
+            2.0 * x / sw - 1.0,
+            1.0 - 2.0 * (y + h) / sh,
+            2.0 * (x + w) / sw - 1.0,
+            1.0 - 2.0 * y / sh,
+        ]
+    }
+
+    pub fn set_scissor(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if w <= 0.0 || h <= 0.0 {
+            self.clear_scissor();
+            return;
+        }
+        self.clip = self.rect_to_ndc(x, y, w, h);
+    }
+
+    pub fn clear_scissor(&mut self) {
+        self.clip = [-1.0, -1.0, 1.0, 1.0];
+    }
+
+    pub fn set_viewport(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if w <= 0.0 || h <= 0.0 {
+            self.clear_viewport();
+            return;
+        }
+        self.viewport = Some(Rect::new(x, y, w, h));
+    }
+
+    pub fn clear_viewport(&mut self) {
+        self.viewport = None;
     }
 
     #[inline]
@@ -237,10 +317,21 @@ impl Graphics {
 
     pub fn set_camera(&mut self, camera: Camera2D) {
         self.camera = Some(camera);
+        self.camera3d = None;
+    }
+
+    pub fn set_camera_3d(&mut self, camera: Camera3D) {
+        self.camera3d = Some(camera);
+        self.camera = None;
+    }
+
+    pub fn camera_3d(&self) -> Option<&Camera3D> {
+        self.camera3d.as_ref()
     }
 
     pub fn set_default_camera(&mut self) {
         self.camera = None;
+        self.camera3d = None;
     }
 
     pub fn camera(&self) -> Option<&Camera2D> {
@@ -533,6 +624,110 @@ impl Graphics {
         );
     }
 
+    pub fn draw_ellipse(&mut self, x: f32, y: f32, rx: f32, ry: f32, color: Color) {
+        if rx <= 0.0 || ry <= 0.0 {
+            return;
+        }
+        self.push_quad(
+            Vec2::new(x, y),
+            Vec2::new(rx * 2.0, ry * 2.0),
+            KIND_ELLIPSE,
+            0.0,
+            0.0,
+            0.0,
+            color,
+        );
+    }
+
+    pub fn draw_ellipse_lines(
+        &mut self,
+        x: f32,
+        y: f32,
+        rx: f32,
+        ry: f32,
+        thickness: f32,
+        color: Color,
+    ) {
+        if rx <= 0.0 || ry <= 0.0 || thickness <= 0.0 {
+            return;
+        }
+        self.push_quad(
+            Vec2::new(x, y),
+            Vec2::new(rx * 2.0, ry * 2.0),
+            KIND_ELLIPSE,
+            0.0,
+            thickness,
+            0.0,
+            color,
+        );
+    }
+
+    pub fn draw_triangle_lines(
+        &mut self,
+        a: Vec2,
+        b: Vec2,
+        c: Vec2,
+        thickness: f32,
+        color: Color,
+    ) {
+        self.draw_line(a.x, a.y, b.x, b.y, thickness, color);
+        self.draw_line(b.x, b.y, c.x, c.y, thickness, color);
+        self.draw_line(c.x, c.y, a.x, a.y, thickness, color);
+    }
+
+    pub fn draw_polygon_lines(&mut self, points: &[Vec2], thickness: f32, color: Color) {
+        if points.len() < 2 {
+            return;
+        }
+        for i in 0..points.len() {
+            let a = points[i];
+            let b = points[(i + 1) % points.len()];
+            self.draw_line(a.x, a.y, b.x, b.y, thickness, color);
+        }
+    }
+
+    pub fn draw_arc(
+        &mut self,
+        center: Vec2,
+        radius: f32,
+        start_angle: f32,
+        end_angle: f32,
+        segments: u32,
+        thickness: f32,
+        color: Color,
+    ) {
+        if radius <= 0.0 || segments == 0 {
+            return;
+        }
+        let segments = segments.max(1);
+        let mut prev = Vec2::new(
+            center.x + radius * start_angle.cos(),
+            center.y + radius * start_angle.sin(),
+        );
+        for i in 1..=segments {
+            let t = start_angle + (end_angle - start_angle) * i as f32 / segments as f32;
+            let next = Vec2::new(
+                center.x + radius * t.cos(),
+                center.y + radius * t.sin(),
+            );
+            self.draw_line(prev.x, prev.y, next.x, next.y, thickness, color);
+            prev = next;
+        }
+    }
+
+    pub fn draw_ring(&mut self, center: Vec2, radius: f32, thickness: f32, color: Color) {
+        self.draw_circle_lines(center.x, center.y, radius, thickness, color);
+    }
+
+    pub fn draw_polyline(&mut self, points: &[Vec2], thickness: f32, color: Color) {
+        if points.len() < 2 {
+            return;
+        }
+        for pair in points.windows(2) {
+            self.draw_line(pair[0].x, pair[0].y, pair[1].x, pair[1].y, thickness, color);
+        }
+    }
+
     pub fn draw_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
         let a = Vec2::new(x1, y1);
         let b = Vec2::new(x2, y2);
@@ -581,6 +776,7 @@ impl Graphics {
             kind: KIND_TRIANGLE,
             border: p2.y,
             rotation: 0.0,
+            clip: self.clip,
         });
     }
 
@@ -590,6 +786,225 @@ impl Graphics {
         }
         for i in 1..points.len() - 1 {
             self.draw_triangle(points[0], points[i], points[i + 1], color);
+        }
+    }
+
+    pub fn project_3d(&self, point: Vec3) -> Option<Vec2> {
+        let camera = self.camera3d?;
+        camera
+            .project(point, self.screen_w, self.screen_h)
+            .map(|(screen, _)| screen)
+    }
+
+    pub fn draw_line_3d(&mut self, start: Vec3, end: Vec3, color: Color) {
+        if let (Some(a), Some(b)) = (self.project_3d(start), self.project_3d(end)) {
+            self.draw_line(a.x, a.y, b.x, b.y, 1.0, color);
+        }
+    }
+
+    pub fn draw_triangle_3d(&mut self, a: Vec3, b: Vec3, c: Vec3, color: Color) {
+        if let (Some(a), Some(b), Some(c)) = (
+            self.project_3d(a),
+            self.project_3d(b),
+            self.project_3d(c),
+        ) {
+            self.draw_triangle(a, b, c, color);
+        }
+    }
+
+    pub fn draw_cube(&mut self, center: Vec3, size: Vec3, color: Color) {
+        let h = size * 0.5;
+        let p = [
+            center + Vec3::new(-h.x, -h.y, -h.z),
+            center + Vec3::new(h.x, -h.y, -h.z),
+            center + Vec3::new(h.x, h.y, -h.z),
+            center + Vec3::new(-h.x, h.y, -h.z),
+            center + Vec3::new(-h.x, -h.y, h.z),
+            center + Vec3::new(h.x, -h.y, h.z),
+            center + Vec3::new(h.x, h.y, h.z),
+            center + Vec3::new(-h.x, h.y, h.z),
+        ];
+        let faces: [([usize; 4], f32); 6] = [
+            ([4, 5, 6, 7], 1.0),
+            ([1, 0, 3, 2], 0.7),
+            ([0, 4, 7, 3], 0.82),
+            ([5, 1, 2, 6], 0.9),
+            ([3, 7, 6, 2], 1.0),
+            ([0, 1, 5, 4], 0.62),
+        ];
+        let mut draw: Vec<(f32, [Vec2; 4], Color)> = Vec::new();
+        if let Some(camera) = self.camera3d {
+            for (indices, shade) in faces {
+                let projected: Vec<Option<(Vec2, f32)>> = indices
+                    .iter()
+                    .map(|&i| camera.project(p[i], self.screen_w, self.screen_h))
+                    .collect();
+                if projected.iter().any(|p| p.is_none()) {
+                    continue;
+                }
+                let depth = projected
+                    .iter()
+                    .map(|p| p.unwrap().1)
+                    .sum::<f32>()
+                    / 4.0;
+                let mut points = [Vec2::ZERO; 4];
+                for (slot, value) in points.iter_mut().zip(projected.iter()) {
+                    *slot = value.unwrap().0;
+                }
+                let shaded = Color::new(
+                    color.r * shade,
+                    color.g * shade,
+                    color.b * shade,
+                    color.a,
+                );
+                draw.push((depth, points, shaded));
+            }
+        }
+        draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, points, shaded) in draw {
+            self.draw_polygon(&points, shaded);
+        }
+    }
+
+    pub fn draw_cube_wires(&mut self, center: Vec3, size: Vec3, color: Color) {
+        let h = size * 0.5;
+        let p = [
+            center + Vec3::new(-h.x, -h.y, -h.z),
+            center + Vec3::new(h.x, -h.y, -h.z),
+            center + Vec3::new(h.x, h.y, -h.z),
+            center + Vec3::new(-h.x, h.y, -h.z),
+            center + Vec3::new(-h.x, -h.y, h.z),
+            center + Vec3::new(h.x, -h.y, h.z),
+            center + Vec3::new(h.x, h.y, h.z),
+            center + Vec3::new(-h.x, h.y, h.z),
+        ];
+        let edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        for (a, b) in edges {
+            self.draw_line_3d(p[a], p[b], color);
+        }
+    }
+
+    pub fn draw_sphere(&mut self, center: Vec3, radius: f32, color: Color) {
+        let Some(camera) = self.camera3d else {
+            return;
+        };
+        let lat = 10usize;
+        let lon = 16usize;
+        let mut draw: Vec<(f32, [Vec2; 4], Color)> = Vec::new();
+        for i in 0..lat {
+            let v0 = i as f32 / lat as f32;
+            let v1 = (i + 1) as f32 / lat as f32;
+            let theta0 = v0 * std::f32::consts::PI;
+            let theta1 = v1 * std::f32::consts::PI;
+            for j in 0..lon {
+                let u0 = j as f32 / lon as f32;
+                let u1 = (j + 1) as f32 / lon as f32;
+                let phi0 = u0 * std::f32::consts::TAU;
+                let phi1 = u1 * std::f32::consts::TAU;
+                let point = |theta: f32, phi: f32| {
+                    center
+                        + Vec3::new(
+                            theta.sin() * phi.cos(),
+                            theta.cos(),
+                            theta.sin() * phi.sin(),
+                        ) * radius
+                };
+                let corners = [
+                    point(theta0, phi0),
+                    point(theta0, phi1),
+                    point(theta1, phi1),
+                    point(theta1, phi0),
+                ];
+                let projected: Vec<Option<(Vec2, f32)>> = corners
+                    .iter()
+                    .map(|&p| camera.project(p, self.screen_w, self.screen_h))
+                    .collect();
+                if projected.iter().any(|p| p.is_none()) {
+                    continue;
+                }
+                let depth = projected.iter().map(|p| p.unwrap().1).sum::<f32>() / 4.0;
+                let mut points = [Vec2::ZERO; 4];
+                for (slot, value) in points.iter_mut().zip(projected.iter()) {
+                    *slot = value.unwrap().0;
+                }
+                let shade = 0.55 + 0.45 * (1.0 - v0);
+                let shaded = Color::new(
+                    color.r * shade,
+                    color.g * shade,
+                    color.b * shade,
+                    color.a,
+                );
+                draw.push((depth, points, shaded));
+            }
+        }
+        draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, points, shaded) in draw {
+            self.draw_polygon(&points, shaded);
+        }
+    }
+
+    pub fn draw_plane(&mut self, center: Vec3, size: Vec2, color: Color) {
+        let hx = size.x * 0.5;
+        let hz = size.y * 0.5;
+        let corners = [
+            center + Vec3::new(-hx, 0.0, -hz),
+            center + Vec3::new(hx, 0.0, -hz),
+            center + Vec3::new(hx, 0.0, hz),
+            center + Vec3::new(-hx, 0.0, hz),
+        ];
+        if let (Some(a), Some(b), Some(c), Some(d)) = (
+            self.project_3d(corners[0]),
+            self.project_3d(corners[1]),
+            self.project_3d(corners[2]),
+            self.project_3d(corners[3]),
+        ) {
+            self.draw_polygon(&[a, b, c, d], color);
+        }
+    }
+
+    pub fn draw_model(&mut self, model: &crate::Model, position: Vec3, scale: f32, color: Color) {
+        let Some(camera) = self.camera3d else {
+            return;
+        };
+        let light = Vec3::new(0.4, 0.8, 0.3).normalize();
+        let mut draw: Vec<(f32, [Vec2; 3], Color)> = Vec::new();
+        for triangle in &model.triangles {
+            let a = model.vertices[triangle[0] as usize] * scale + position;
+            let b = model.vertices[triangle[1] as usize] * scale + position;
+            let c = model.vertices[triangle[2] as usize] * scale + position;
+            let pa = camera.project(a, self.screen_w, self.screen_h);
+            let pb = camera.project(b, self.screen_w, self.screen_h);
+            let pc = camera.project(c, self.screen_w, self.screen_h);
+            let (Some(pa), Some(pb), Some(pc)) = (pa, pb, pc) else {
+                continue;
+            };
+            let normal = (b - a).cross(c - a).normalize();
+            let shade = 0.45 + 0.55 * normal.dot(light).abs();
+            let shaded = Color::new(
+                color.r * shade,
+                color.g * shade,
+                color.b * shade,
+                color.a,
+            );
+            let depth = (pa.1 + pb.1 + pc.1) / 3.0;
+            draw.push((depth, [pa.0, pb.0, pc.0], shaded));
+        }
+        draw.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, points, shaded) in draw {
+            self.draw_triangle(points[0], points[1], points[2], shaded);
         }
     }
 
@@ -625,7 +1040,7 @@ impl Graphics {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn load_sound(&mut self, path: impl AsRef<Path>) -> Result<Sound> {
-        let bytes = std::fs::read(path)?;
+        let bytes = std::fs::read(crate::path::resolve(path))?;
         self.load_sound_from_bytes(&bytes)
     }
 
@@ -652,13 +1067,13 @@ impl Graphics {
         path: impl AsRef<Path>,
         params: MusicParams,
     ) -> Result<Music> {
-        let bytes = std::fs::read(path)?;
+        let bytes = std::fs::read(crate::path::resolve(path))?;
         self.load_music_from_bytes_with(&bytes, params)
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub fn load_texture(&mut self, path: impl AsRef<Path>) -> Result<Texture2D> {
-        let bytes = std::fs::read(path)?;
+        let bytes = std::fs::read(crate::path::resolve(path))?;
         self.load_texture_from_bytes(&bytes)
     }
 
@@ -692,6 +1107,73 @@ impl Graphics {
         Texture2D(self.renderer.wrap_texture(texture))
     }
 
+    pub fn create_render_target(&mut self, width: u32, height: u32) -> RenderTarget {
+        RenderTarget::new(Texture2D(
+            self.renderer.new_render_target(width.max(1), height.max(1)),
+        ))
+    }
+
+    pub fn set_render_target(&mut self, target: Option<&RenderTarget>) {
+        self.render_target = target.map(|target| target.texture().clone());
+    }
+
+    pub fn clear_render_target(&mut self) {
+        self.render_target = None;
+    }
+
+    pub fn read_texture(&self, texture: &Texture2D) -> Result<crate::Image> {
+        self.renderer.read_texture(&texture.0)
+    }
+
+    /// Renders the current frame to an offscreen image and returns its pixels.
+    ///
+    /// The captured image is also queued as a full-screen texture so the
+    /// visible frame stays intact.
+    pub fn get_screen_data(&mut self) -> Result<crate::Image> {
+        let size = self.window.inner_size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+        let target = self.renderer.new_render_target(width, height);
+        let globals = self.make_globals();
+        let clear = self.clear_color;
+        self.renderer.render_to_texture(&target, clear, globals)?;
+        let image = self.renderer.read_texture(&target)?;
+
+        let texture = Texture2D(target);
+        self.renderer.push(
+            &texture.0,
+            Instance {
+                center: [self.screen_w * 0.5, self.screen_h * 0.5],
+                size: [self.screen_w, self.screen_h],
+                uv0: [0.0, 0.0],
+                uv1: [1.0, 1.0],
+                color: Color::WHITE.to_array(),
+                radius: 0.0,
+                kind: KIND_TEXTURE,
+                border: 0.0,
+                rotation: 0.0,
+                clip: [-1.0, -1.0, 1.0, 1.0],
+            },
+        );
+        Ok(image)
+    }
+
+    /// Queues an extra raw wgpu render pass for the current frame.
+    ///
+    /// The callback runs after cici's main pass on the active target (window
+    /// surface or render target). Use it for custom pipelines and shaders.
+    pub fn on_render_pass<F>(&mut self, callback: F)
+    where
+        F: FnOnce(
+                &wgpu::Device,
+                &wgpu::Queue,
+                &wgpu::TextureView,
+                &mut wgpu::CommandEncoder,
+            ) + 'static,
+    {
+        self.renderer.push_render_pass(callback);
+    }
+
     pub fn generate_texture<F>(&mut self, width: u32, height: u32, mut pixel: F) -> Texture2D
     where
         F: FnMut(u32, u32) -> Color,
@@ -723,21 +1205,98 @@ impl Graphics {
         rotation: f32,
         color: Color,
     ) {
+        self.push_texture(
+            texture,
+            Vec2::new(x, y),
+            Vec2::new(w, h),
+            rotation,
+            color,
+            None,
+            false,
+            false,
+            None,
+        );
+    }
+
+    pub fn draw_texture_params(
+        &mut self,
+        texture: &Texture2D,
+        x: f32,
+        y: f32,
+        color: Color,
+        params: crate::texture::DrawTextureParams,
+    ) {
+        let size = params.dest_size.unwrap_or_else(|| {
+            Vec2::new(texture.width() as f32, texture.height() as f32)
+        });
+        self.push_texture(
+            texture,
+            Vec2::new(x, y),
+            size,
+            params.rotation,
+            color,
+            params.source,
+            params.flip_x,
+            params.flip_y,
+            params.pivot,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_texture(
+        &mut self,
+        texture: &Texture2D,
+        pos: Vec2,
+        size: Vec2,
+        rotation: f32,
+        color: Color,
+        source: Option<Rect>,
+        flip_x: bool,
+        flip_y: bool,
+        pivot: Option<Vec2>,
+    ) {
+        let tex_w = texture.width() as f32;
+        let tex_h = texture.height() as f32;
+        let (mut u0, mut v0, mut u1, mut v1) = match source {
+            Some(source) => (
+                source.x / tex_w,
+                source.y / tex_h,
+                (source.x + source.w) / tex_w,
+                (source.y + source.h) / tex_h,
+            ),
+            None => (0.0, 0.0, 1.0, 1.0),
+        };
+        if flip_x {
+            std::mem::swap(&mut u0, &mut u1);
+        }
+        if flip_y {
+            std::mem::swap(&mut v0, &mut v1);
+        }
+
+        let local_center = Vec2::new(size.x * 0.5, size.y * 0.5);
+        let pivot = pivot.unwrap_or(local_center);
+        let offset = local_center - pivot;
+        let cs = rotation.cos();
+        let sn = rotation.sin();
+        let rotated = Vec2::new(offset.x * cs - offset.y * sn, offset.x * sn + offset.y * cs);
+        let center_world = pos + pivot + rotated;
+
         let view = self.view_transform();
-        let center = view.point(Vec2::new(x + w * 0.5, y + h * 0.5));
-        let size = view.size(Vec2::new(w, h));
+        let center = view.point(center_world);
+        let size = view.size(size);
         self.renderer.push(
             &texture.0,
             Instance {
                 center: center.to_array(),
                 size: size.to_array(),
-                uv0: [0.0, 0.0],
-                uv1: [1.0, 1.0],
+                uv0: [u0, v0],
+                uv1: [u1, v1],
                 color: color.to_array(),
                 radius: 0.0,
                 kind: KIND_TEXTURE,
                 border: 0.0,
                 rotation: rotation + view.rotation,
+                clip: self.clip,
             },
         );
     }
@@ -749,30 +1308,22 @@ impl Graphics {
         source: Rect,
         color: Color,
     ) {
-        let tex_w = texture.width() as f32;
-        let tex_h = texture.height() as f32;
-        let view = self.view_transform();
-        let center = view.point(dest.center());
-        let size = view.size(dest.size());
-        self.renderer.push(
-            &texture.0,
-            Instance {
-                center: center.to_array(),
-                size: size.to_array(),
-                uv0: [source.x / tex_w, source.y / tex_h],
-                uv1: [(source.x + source.w) / tex_w, (source.y + source.h) / tex_h],
-                color: color.to_array(),
-                radius: 0.0,
-                kind: KIND_TEXTURE,
-                border: 0.0,
-                rotation: view.rotation,
-            },
+        self.push_texture(
+            texture,
+            Vec2::new(dest.x, dest.y),
+            Vec2::new(dest.w, dest.h),
+            0.0,
+            color,
+            Some(source),
+            false,
+            false,
+            None,
         );
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub fn load_font(&mut self, path: impl AsRef<Path>) -> Result<FontId> {
-        let bytes = std::fs::read(path)?;
+        let bytes = std::fs::read(crate::path::resolve(path))?;
         self.load_font_from_bytes(bytes)
     }
 
@@ -804,7 +1355,7 @@ impl Graphics {
             TextParams {
                 font_size: size,
                 color,
-                font: None,
+                ..Default::default()
             },
         );
     }
@@ -829,9 +1380,13 @@ impl Graphics {
                 text,
                 x,
                 y,
-                params.font_size,
+                params.font_size * params.font_scale,
+                params.font_scale_aspect,
+                params.rotation,
+                params.letter_spacing,
                 params.color,
                 view,
+                self.clip,
             );
         }
     }

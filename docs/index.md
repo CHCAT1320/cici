@@ -27,8 +27,12 @@ features:
     details: 集成 sasa + cpal + symphonia，支持 WAV / MP3 / AAC / FLAC / OGG，Sfx 与 Music 开箱即用。
   - title: 跨平台
     details: 桌面三平台、浏览器 wasm32、Android 入口均已接入；iOS 提供 staticlib 接入方式，CI 覆盖多目标编译。
+  - title: 纹理、离屏与截图
+    details: Image 读写像素、PNG 编解码、每纹理 Nearest/Linear 与平铺模式；RenderTarget 离屏渲染，read_texture 直接读回截图。
+  - title: 即时 UI 与 3D
+    details: 内置窗口、按钮、复选框、滑杆、文本输入；Camera3D 与立方体、球体、平面、3D 线段图元。
   - title: wgpu 互操作
-    details: 公开 wgpu::Device / Queue / SurfaceFormat 与 pub use wgpu，方便混写自定义 gpu 资源与计算。
+    details: 公开 wgpu::Device / Queue / SurfaceFormat 与 pub use wgpu，支持 on_render_pass 插入自定义管线。
 ---
 
 ## 几行代码起步

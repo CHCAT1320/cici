@@ -32,6 +32,7 @@ where
 {
     run_impl(config, move |gfx| {
         let _guard = crate::api::enter(gfx);
+        crate::coroutine::run();
         update();
     });
 }
@@ -155,6 +156,9 @@ where
                         }
                         if let Err(err) = graphics.present() {
                             log(&format!("[cici] render error: {err}"));
+                        }
+                        if graphics.quit_requested() {
+                            event_loop.exit();
                         }
                     }
 
