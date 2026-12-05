@@ -59,6 +59,7 @@ pub struct Config {
     pub max_instances: usize,
     pub anti_aliasing: AntiAliasing,
     pub pixel_perfect: bool,
+    pub culling: bool,
 }
 
 impl Default for Config {
@@ -75,6 +76,7 @@ impl Default for Config {
             max_instances: 65_536,
             anti_aliasing: AntiAliasing::Sdf,
             pixel_perfect: false,
+            culling: true,
         }
     }
 }
@@ -137,6 +139,11 @@ impl Config {
 
     pub fn with_pixel_perfect(mut self, pixel_perfect: bool) -> Self {
         self.pixel_perfect = pixel_perfect;
+        self
+    }
+
+    pub fn with_culling(mut self, culling: bool) -> Self {
+        self.culling = culling;
         self
     }
 }

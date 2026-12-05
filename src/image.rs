@@ -119,6 +119,21 @@ impl Image {
         }
     }
 
+    pub fn blit(&mut self, source: &Image, x: u32, y: u32) {
+        for row in 0..source.height {
+            let dst_y = y + row;
+            if dst_y >= self.height || x >= self.width {
+                break;
+            }
+            let copy_w = source.width.min(self.width - x);
+            let src_start = (row * source.width * 4) as usize;
+            let dst_start = ((dst_y * self.width + x) * 4) as usize;
+            let len = (copy_w * 4) as usize;
+            self.pixels[dst_start..dst_start + len]
+                .copy_from_slice(&source.pixels[src_start..src_start + len]);
+        }
+    }
+
     pub fn flip_x(&mut self) {
         let stride = (self.width * 4) as usize;
         for row in self.pixels.chunks_exact_mut(stride) {

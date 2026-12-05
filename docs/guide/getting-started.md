@@ -114,6 +114,7 @@ cici::run_with(config, || {
 | `with_clear_color` | 每帧初始清屏色 |
 | `with_antialiasing` | `AntiAliasing::None` / `Sdf` / `Msaa4` |
 | `with_pixel_perfect` | 使用物理像素坐标 |
+| `with_culling` | 自动跳过屏幕外图元（默认开启） |
 | `with_max_instances` | 单帧绘制上限，超出会自动扩容 |
 
 原生平台还可以通过环境变量覆盖后端：

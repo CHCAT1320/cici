@@ -53,6 +53,8 @@ draw_text_ex(
 
 `TextParams` 默认值：`font_size = 32.0`、`color = WHITE`、`font = None`（使用默认字体）、`font_scale = 1.0`、`font_scale_aspect = 1.0`、`rotation = 0.0`、`letter_spacing = 0.0`。
 
+相同文本、字号、横向比例与字距会复用布局缓存；超过上限或字形图集重建时自动清理。
+
 ## 字体来源
 
 - 桌面端启动时按平台搜索系统字体（Windows 的 Segoe UI / Arial，macOS 的 Helvetica / Arial，Linux 的 DejaVu / Liberation / Noto）。

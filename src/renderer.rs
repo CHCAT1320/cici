@@ -11,8 +11,10 @@ use crate::{msg, Result};
 
 const SHADER_COMMON: &str = include_str!("shader_common.wgsl");
 const SHADER_FRAGMENT: &str = include_str!("shader_fragment.wgsl");
+const SPRITE_SHADER: &str = include_str!("sprite.wgsl");
 const MATERIAL_UNIFORM_BYTES: u64 = 256;
 const INSTANCE_BYTES: u64 = 108;
+const SPRITE_BYTES: u64 = 68;
 
 pub(crate) const KIND_TEXTURE: f32 = 0.0;
 pub(crate) const KIND_ROUND_RECT: f32 = 1.0;
@@ -20,6 +22,53 @@ pub(crate) const KIND_CIRCLE: f32 = 2.0;
 pub(crate) const KIND_TRIANGLE: f32 = 3.0;
 pub(crate) const KIND_ELLIPSE: f32 = 4.0;
 pub(crate) const KIND_TEXTURED_TRIANGLE: f32 = 5.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct SpriteInstance {
+    pub center: [f32; 2],
+    pub size: [f32; 2],
+    pub uv0: [f32; 2],
+    pub uv1: [f32; 2],
+    pub color: [f32; 4],
+    pub rotation: f32,
+    pub clip: [f32; 4],
+}
+
+impl SpriteInstance {
+    pub(crate) fn new(
+        center: [f32; 2],
+        size: [f32; 2],
+        uv0: [f32; 2],
+        uv1: [f32; 2],
+        color: [f32; 4],
+        rotation: f32,
+        clip: [f32; 4],
+    ) -> Self {
+        Self {
+            center,
+            size,
+            uv0,
+            uv1,
+            color,
+            rotation,
+            clip,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BatchKind {
+    Full,
+    Sprite,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DepthMode {
+    None,
+    Ignore,
+    Test,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -107,8 +156,11 @@ impl GpuTexture {
 }
 
 struct Batch {
+    kind: BatchKind,
+    clip: bool,
     texture: Arc<GpuTexture>,
     material: Option<Arc<MaterialInner>>,
+    depth: bool,
     start: u32,
     count: u32,
 }
@@ -116,6 +168,10 @@ struct Batch {
 pub(crate) struct MaterialInner {
     pub pipeline: wgpu::RenderPipeline,
     pub target_pipeline: wgpu::RenderPipeline,
+    pub pipeline_2d: wgpu::RenderPipeline,
+    pub target_pipeline_2d: wgpu::RenderPipeline,
+    pub pipeline_2d_depth: wgpu::RenderPipeline,
+    pub target_pipeline_2d_depth: wgpu::RenderPipeline,
     pub bind_group: wgpu::BindGroup,
     buffer: wgpu::Buffer,
     queue: wgpu::Queue,
@@ -150,16 +206,35 @@ pub(crate) struct Renderer {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     pipeline: wgpu::RenderPipeline,
+    pipeline_2d: wgpu::RenderPipeline,
+    pipeline_2d_depth: wgpu::RenderPipeline,
     target_pipeline: wgpu::RenderPipeline,
+    target_pipeline_2d: wgpu::RenderPipeline,
+    target_pipeline_2d_depth: wgpu::RenderPipeline,
+    sprite_pipeline: wgpu::RenderPipeline,
+    sprite_pipeline_depth: wgpu::RenderPipeline,
+    sprite_pipeline_noclip: wgpu::RenderPipeline,
+    sprite_pipeline_noclip_depth: wgpu::RenderPipeline,
+    target_sprite_pipeline: wgpu::RenderPipeline,
+    target_sprite_pipeline_depth: wgpu::RenderPipeline,
+    target_sprite_pipeline_noclip: wgpu::RenderPipeline,
+    target_sprite_pipeline_noclip_depth: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
-    instance_buffer: wgpu::Buffer,
+    instance_buffers: [wgpu::Buffer; 2],
     instance_capacity: usize,
+    instance_ring: usize,
+    sprite_buffers: [wgpu::Buffer; 2],
+    sprite_capacity: usize,
+    sprite_ring: usize,
     pending: Vec<Instance>,
+    sprite_pending: Vec<SpriteInstance>,
     batches: Vec<Batch>,
     material_layout: wgpu::BindGroupLayout,
     material_pipeline_layout: wgpu::PipelineLayout,
     current_material: Option<Arc<MaterialInner>>,
+    current_depth: bool,
+    current_clip: bool,
     pending_resize: Option<(u32, u32)>,
     white: Arc<GpuTexture>,
     next_texture_id: u64,
@@ -346,6 +421,23 @@ impl Renderer {
             &shader,
             surface_config.format,
             sample_count,
+            DepthMode::Test,
+        );
+        let pipeline_2d = create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            surface_config.format,
+            sample_count,
+            DepthMode::None,
+        );
+        let pipeline_2d_depth = create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            surface_config.format,
+            sample_count,
+            DepthMode::Ignore,
         );
         let target_pipeline = create_pipeline(
             &device,
@@ -353,10 +445,111 @@ impl Renderer {
             &shader,
             surface_config.format,
             1,
+            DepthMode::Test,
+        );
+        let target_pipeline_2d = create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            surface_config.format,
+            1,
+            DepthMode::None,
+        );
+        let target_pipeline_2d_depth = create_pipeline(
+            &device,
+            &pipeline_layout,
+            &shader,
+            surface_config.format,
+            1,
+            DepthMode::Ignore,
+        );
+        let sprite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cici sprite shader"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SPRITE_SHADER)),
+        });
+        let sprite_pipeline = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            sample_count,
+            DepthMode::None,
+            "fs_main",
+        );
+        let sprite_pipeline_depth = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            sample_count,
+            DepthMode::Ignore,
+            "fs_main",
+        );
+        let sprite_pipeline_noclip = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            sample_count,
+            DepthMode::None,
+            "fs_main_noclip",
+        );
+        let sprite_pipeline_noclip_depth = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            sample_count,
+            DepthMode::Ignore,
+            "fs_main_noclip",
+        );
+        let target_sprite_pipeline = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            1,
+            DepthMode::None,
+            "fs_main",
+        );
+        let target_sprite_pipeline_depth = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            1,
+            DepthMode::Ignore,
+            "fs_main",
+        );
+        let target_sprite_pipeline_noclip = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            1,
+            DepthMode::None,
+            "fs_main_noclip",
+        );
+        let target_sprite_pipeline_noclip_depth = create_sprite_pipeline(
+            &device,
+            &pipeline_layout,
+            &sprite_shader,
+            surface_config.format,
+            1,
+            DepthMode::Ignore,
+            "fs_main_noclip",
         );
 
         let instance_capacity = config.max_instances.max(1024);
-        let instance_buffer = make_instance_buffer(&device, instance_capacity);
+        let instance_buffers = [
+            make_instance_buffer(&device, instance_capacity),
+            make_instance_buffer(&device, instance_capacity),
+        ];
+        let sprite_capacity = config.max_instances.max(1024);
+        let sprite_buffers = [
+            make_sprite_buffer(&device, sprite_capacity),
+            make_sprite_buffer(&device, sprite_capacity),
+        ];
 
         let white = Arc::new(create_gpu_texture(
             &device,
@@ -378,16 +571,35 @@ impl Renderer {
             surface,
             config: surface_config,
             pipeline,
+            pipeline_2d,
+            pipeline_2d_depth,
             target_pipeline,
+            target_pipeline_2d,
+            target_pipeline_2d_depth,
+            sprite_pipeline,
+            sprite_pipeline_depth,
+            sprite_pipeline_noclip,
+            sprite_pipeline_noclip_depth,
+            target_sprite_pipeline,
+            target_sprite_pipeline_depth,
+            target_sprite_pipeline_noclip,
+            target_sprite_pipeline_noclip_depth,
             globals_buffer,
             bind_group_layout,
-            instance_buffer,
+            instance_buffers,
             instance_capacity,
+            instance_ring: 0,
+            sprite_buffers,
+            sprite_capacity,
+            sprite_ring: 0,
             pending: Vec::with_capacity(config.max_instances.min(4096)),
+            sprite_pending: Vec::with_capacity(config.max_instances.min(4096)),
             batches: Vec::new(),
             material_layout,
             material_pipeline_layout,
             current_material: None,
+            current_depth: false,
+            current_clip: false,
             pending_resize: None,
             white,
             next_texture_id: 1,
@@ -563,6 +775,23 @@ impl Renderer {
             &shader,
             self.config.format,
             self.sample_count,
+            DepthMode::Test,
+        );
+        let pipeline_2d = create_pipeline(
+            &self.device,
+            &self.material_pipeline_layout,
+            &shader,
+            self.config.format,
+            self.sample_count,
+            DepthMode::None,
+        );
+        let pipeline_2d_depth = create_pipeline(
+            &self.device,
+            &self.material_pipeline_layout,
+            &shader,
+            self.config.format,
+            self.sample_count,
+            DepthMode::Ignore,
         );
         let target_pipeline = create_pipeline(
             &self.device,
@@ -570,10 +799,31 @@ impl Renderer {
             &shader,
             self.config.format,
             1,
+            DepthMode::Test,
+        );
+        let target_pipeline_2d = create_pipeline(
+            &self.device,
+            &self.material_pipeline_layout,
+            &shader,
+            self.config.format,
+            1,
+            DepthMode::None,
+        );
+        let target_pipeline_2d_depth = create_pipeline(
+            &self.device,
+            &self.material_pipeline_layout,
+            &shader,
+            self.config.format,
+            1,
+            DepthMode::Ignore,
         );
         Ok(Arc::new(MaterialInner {
             pipeline,
             target_pipeline,
+            pipeline_2d,
+            target_pipeline_2d,
+            pipeline_2d_depth,
+            target_pipeline_2d_depth,
             bind_group,
             buffer,
             queue: self.queue.clone(),
@@ -671,19 +921,37 @@ impl Renderer {
         globals: Globals,
     ) -> Result<()> {
         let pending = std::mem::take(&mut self.pending);
+        let sprite_pending = std::mem::take(&mut self.sprite_pending);
         let batches = std::mem::take(&mut self.batches);
-        self.last_instances = pending.len() as u32;
+        let instance_ring = self.instance_ring;
+        let sprite_ring = self.sprite_ring;
+        self.last_instances = (pending.len() + sprite_pending.len()) as u32;
         self.last_batches = batches.len() as u32;
         self.last_draw_calls = batches.len() as u32;
 
         if !pending.is_empty() {
             if pending.len() > self.instance_capacity {
                 let capacity = pending.len().next_power_of_two();
-                self.instance_buffer = make_instance_buffer(&self.device, capacity);
+                self.instance_buffers = [
+                    make_instance_buffer(&self.device, capacity),
+                    make_instance_buffer(&self.device, capacity),
+                ];
                 self.instance_capacity = capacity;
             }
             self.queue
-                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&pending));
+                .write_buffer(&self.instance_buffers[instance_ring], 0, bytemuck::cast_slice(&pending));
+        }
+        if !sprite_pending.is_empty() {
+            if sprite_pending.len() > self.sprite_capacity {
+                let capacity = sprite_pending.len().next_power_of_two();
+                self.sprite_buffers = [
+                    make_sprite_buffer(&self.device, capacity),
+                    make_sprite_buffer(&self.device, capacity),
+                ];
+                self.sprite_capacity = capacity;
+            }
+            self.queue
+                .write_buffer(&self.sprite_buffers[sprite_ring], 0, bytemuck::cast_slice(&sprite_pending));
         }
         self.queue
             .write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
@@ -712,16 +980,22 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 },
             });
-            let depth_attachment = target.depth_view.as_ref().map(|view| {
-                wgpu::RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }
-            });
+            let use_depth = batches.iter().any(|batch| batch.depth);
+            let depth_attachment = if use_depth {
+                target
+                    .depth_view
+                    .as_ref()
+                    .map(|view| wgpu::RenderPassDepthStencilAttachment {
+                        view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    })
+            } else {
+                None
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("cici target pass"),
                 color_attachments: &[color_attachment],
@@ -731,17 +1005,48 @@ impl Renderer {
                 multiview_mask: None,
             });
             for batch in &batches {
-                match &batch.material {
-                    Some(material) => {
-                        pass.set_pipeline(&material.target_pipeline);
-                        pass.set_bind_group(1, &material.bind_group, &[]);
-                    }
-                    None => pass.set_pipeline(&self.target_pipeline),
-                }
                 pass.set_bind_group(0, &*batch.texture.bind_group.lock().unwrap(), &[]);
-                let start = batch.start as u64 * INSTANCE_BYTES;
-                let end = start + batch.count as u64 * INSTANCE_BYTES;
-                pass.set_vertex_buffer(0, self.instance_buffer.slice(start..end));
+                if batch.kind == BatchKind::Sprite {
+                    if batch.clip {
+                        if use_depth {
+                            pass.set_pipeline(&self.target_sprite_pipeline_depth);
+                        } else {
+                            pass.set_pipeline(&self.target_sprite_pipeline);
+                        }
+                    } else if use_depth {
+                        pass.set_pipeline(&self.target_sprite_pipeline_noclip_depth);
+                    } else {
+                        pass.set_pipeline(&self.target_sprite_pipeline_noclip);
+                    }
+                    let start = batch.start as u64 * SPRITE_BYTES;
+                    let end = start + batch.count as u64 * SPRITE_BYTES;
+                    pass.set_vertex_buffer(0, self.sprite_buffers[sprite_ring].slice(start..end));
+                } else {
+                    match &batch.material {
+                        Some(material) => {
+                            if batch.depth {
+                                pass.set_pipeline(&material.target_pipeline);
+                            } else if use_depth {
+                                pass.set_pipeline(&material.target_pipeline_2d_depth);
+                            } else {
+                                pass.set_pipeline(&material.target_pipeline_2d);
+                            }
+                            pass.set_bind_group(1, &material.bind_group, &[]);
+                        }
+                        None => {
+                            if batch.depth {
+                                pass.set_pipeline(&self.target_pipeline);
+                            } else if use_depth {
+                                pass.set_pipeline(&self.target_pipeline_2d_depth);
+                            } else {
+                                pass.set_pipeline(&self.target_pipeline_2d);
+                            }
+                        }
+                    }
+                    let start = batch.start as u64 * INSTANCE_BYTES;
+                    let end = start + batch.count as u64 * INSTANCE_BYTES;
+                    pass.set_vertex_buffer(0, self.instance_buffers[instance_ring].slice(start..end));
+                }
                 pass.draw(0..6, 0..batch.count);
             }
         }
@@ -749,6 +1054,9 @@ impl Renderer {
             callback(&self.device, &self.queue, &target.view, &mut encoder);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.instance_ring ^= 1;
+        self.sprite_ring ^= 1;
+        self.recycle(pending, sprite_pending, batches);
         Ok(())
     }
 
@@ -768,8 +1076,34 @@ impl Renderer {
         self.current_material = material;
     }
 
+    pub(crate) fn set_depth_mode(&mut self, depth: bool) {
+        self.current_depth = depth;
+    }
+
+    pub(crate) fn depth_mode(&self) -> bool {
+        self.current_depth
+    }
+
+    pub(crate) fn set_clip_enabled(&mut self, clip: bool) {
+        self.current_clip = clip;
+    }
+
+    fn recycle(
+        &mut self,
+        mut pending: Vec<Instance>,
+        mut sprite_pending: Vec<SpriteInstance>,
+        mut batches: Vec<Batch>,
+    ) {
+        pending.clear();
+        sprite_pending.clear();
+        batches.clear();
+        self.pending = pending;
+        self.sprite_pending = sprite_pending;
+        self.batches = batches;
+    }
+
     pub(crate) fn has_work(&self) -> bool {
-        !self.pending.is_empty() || !self.custom_passes.is_empty()
+        !self.pending.is_empty() || !self.sprite_pending.is_empty() || !self.custom_passes.is_empty()
     }
 
     pub(crate) fn push(&mut self, texture: &Arc<GpuTexture>, instance: Instance) {
@@ -777,6 +1111,7 @@ impl Renderer {
         let same = match self.batches.last() {
             Some(batch) => {
                 Arc::ptr_eq(&batch.texture, texture)
+                    && batch.depth == self.current_depth
                     && batch.start + batch.count == start
                     && match (&batch.material, &self.current_material) {
                         (None, None) => true,
@@ -792,8 +1127,11 @@ impl Renderer {
             }
         } else {
             self.batches.push(Batch {
+                kind: BatchKind::Full,
+                clip: false,
                 texture: texture.clone(),
                 material: self.current_material.clone(),
+                depth: self.current_depth,
                 start,
                 count: 1,
             });
@@ -801,11 +1139,50 @@ impl Renderer {
         self.pending.push(instance);
     }
 
+    pub(crate) fn push_sprite(&mut self, texture: &Arc<GpuTexture>, instance: SpriteInstance) {
+        self.push_sprite_inner(texture, instance);
+    }
+
+    pub(crate) fn push_solid_sprite(&mut self, instance: SpriteInstance) {
+        let white = self.white.clone();
+        self.push_sprite_inner(&white, instance);
+    }
+
+    fn push_sprite_inner(&mut self, texture: &Arc<GpuTexture>, instance: SpriteInstance) {
+        let start = self.sprite_pending.len() as u32;
+        let same = match self.batches.last() {
+            Some(batch) => {
+                batch.kind == BatchKind::Sprite
+                    && batch.clip == self.current_clip
+                    && Arc::ptr_eq(&batch.texture, texture)
+                    && batch.start + batch.count == start
+            }
+            None => false,
+        };
+        if same {
+            if let Some(batch) = self.batches.last_mut() {
+                batch.count += 1;
+            }
+        } else {
+            self.batches.push(Batch {
+                kind: BatchKind::Sprite,
+                clip: self.current_clip,
+                texture: texture.clone(),
+                material: None,
+                depth: false,
+                start,
+                count: 1,
+            });
+        }
+        self.sprite_pending.push(instance);
+    }
+
     pub(crate) fn push_solid(&mut self, instance: Instance) {
         let start = self.pending.len() as u32;
         let same = match self.batches.last() {
             Some(batch) => {
                 Arc::ptr_eq(&batch.texture, &self.white)
+                    && batch.depth == self.current_depth
                     && batch.start + batch.count == start
                     && match (&batch.material, &self.current_material) {
                         (None, None) => true,
@@ -821,8 +1198,11 @@ impl Renderer {
             }
         } else {
             self.batches.push(Batch {
+                kind: BatchKind::Full,
+                clip: false,
                 texture: self.white.clone(),
                 material: self.current_material.clone(),
+                depth: self.current_depth,
                 start,
                 count: 1,
             });
@@ -877,19 +1257,37 @@ impl Renderer {
         self.apply_pending_resize();
 
         let pending = std::mem::take(&mut self.pending);
+        let sprite_pending = std::mem::take(&mut self.sprite_pending);
         let batches = std::mem::take(&mut self.batches);
-        self.last_instances = pending.len() as u32;
+        let instance_ring = self.instance_ring;
+        let sprite_ring = self.sprite_ring;
+        self.last_instances = (pending.len() + sprite_pending.len()) as u32;
         self.last_batches = batches.len() as u32;
         self.last_draw_calls = batches.len() as u32;
 
         if !pending.is_empty() {
             if pending.len() > self.instance_capacity {
                 let capacity = pending.len().next_power_of_two();
-                self.instance_buffer = make_instance_buffer(&self.device, capacity);
+                self.instance_buffers = [
+                    make_instance_buffer(&self.device, capacity),
+                    make_instance_buffer(&self.device, capacity),
+                ];
                 self.instance_capacity = capacity;
             }
             self.queue
-                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&pending));
+                .write_buffer(&self.instance_buffers[instance_ring], 0, bytemuck::cast_slice(&pending));
+        }
+        if !sprite_pending.is_empty() {
+            if sprite_pending.len() > self.sprite_capacity {
+                let capacity = sprite_pending.len().next_power_of_two();
+                self.sprite_buffers = [
+                    make_sprite_buffer(&self.device, capacity),
+                    make_sprite_buffer(&self.device, capacity),
+                ];
+                self.sprite_capacity = capacity;
+            }
+            self.queue
+                .write_buffer(&self.sprite_buffers[sprite_ring], 0, bytemuck::cast_slice(&sprite_pending));
         }
 
         self.queue
@@ -900,15 +1298,20 @@ impl Renderer {
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.reconfigure();
+                self.recycle(pending, sprite_pending, batches);
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Lost => {
                 self.reconfigure();
+                self.recycle(pending, sprite_pending, batches);
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Timeout
             | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return Ok(()),
+            | wgpu::CurrentSurfaceTexture::Validation => {
+                self.recycle(pending, sprite_pending, batches);
+                return Ok(());
+            }
         };
 
         let view = frame
@@ -951,34 +1354,71 @@ impl Renderer {
                 },
             });
 
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cici pass"),
-                color_attachments: &[color_attachment],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            let use_depth = batches.iter().any(|batch| batch.depth);
+            let depth_attachment = if use_depth {
+                Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.surface_depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
-                }),
+                })
+            } else {
+                None
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("cici pass"),
+                color_attachments: &[color_attachment],
+                depth_stencil_attachment: depth_attachment,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
 
             for batch in &batches {
-                match &batch.material {
-                    Some(material) => {
-                        pass.set_pipeline(&material.pipeline);
-                        pass.set_bind_group(1, &material.bind_group, &[]);
-                    }
-                    None => pass.set_pipeline(&self.pipeline),
-                }
                 pass.set_bind_group(0, &*batch.texture.bind_group.lock().unwrap(), &[]);
-                let start = batch.start as u64 * INSTANCE_BYTES;
-                let end = start + batch.count as u64 * INSTANCE_BYTES;
-                pass.set_vertex_buffer(0, self.instance_buffer.slice(start..end));
+                if batch.kind == BatchKind::Sprite {
+                    if batch.clip {
+                        if use_depth {
+                            pass.set_pipeline(&self.sprite_pipeline_depth);
+                        } else {
+                            pass.set_pipeline(&self.sprite_pipeline);
+                        }
+                    } else if use_depth {
+                        pass.set_pipeline(&self.sprite_pipeline_noclip_depth);
+                    } else {
+                        pass.set_pipeline(&self.sprite_pipeline_noclip);
+                    }
+                    let start = batch.start as u64 * SPRITE_BYTES;
+                    let end = start + batch.count as u64 * SPRITE_BYTES;
+                    pass.set_vertex_buffer(0, self.sprite_buffers[sprite_ring].slice(start..end));
+                } else {
+                    match &batch.material {
+                        Some(material) => {
+                            if batch.depth {
+                                pass.set_pipeline(&material.pipeline);
+                            } else if use_depth {
+                                pass.set_pipeline(&material.pipeline_2d_depth);
+                            } else {
+                                pass.set_pipeline(&material.pipeline_2d);
+                            }
+                            pass.set_bind_group(1, &material.bind_group, &[]);
+                        }
+                        None => {
+                            if batch.depth {
+                                pass.set_pipeline(&self.pipeline);
+                            } else if use_depth {
+                                pass.set_pipeline(&self.pipeline_2d_depth);
+                            } else {
+                                pass.set_pipeline(&self.pipeline_2d);
+                            }
+                        }
+                    }
+                    let start = batch.start as u64 * INSTANCE_BYTES;
+                    let end = start + batch.count as u64 * INSTANCE_BYTES;
+                    pass.set_vertex_buffer(0, self.instance_buffers[instance_ring].slice(start..end));
+                }
                 pass.draw(0..6, 0..batch.count);
             }
         }
@@ -988,7 +1428,30 @@ impl Renderer {
         }
         self.queue.submit(std::iter::once(encoder.finish()));
         self.queue.present(frame);
+        self.instance_ring ^= 1;
+        self.sprite_ring ^= 1;
+        self.recycle(pending, sprite_pending, batches);
         Ok(())
+    }
+}
+
+fn depth_state(mode: DepthMode) -> Option<wgpu::DepthStencilState> {
+    match mode {
+        DepthMode::None => None,
+        DepthMode::Ignore => Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        DepthMode::Test => Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
     }
 }
 
@@ -998,6 +1461,7 @@ fn create_pipeline(
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
     sample_count: u32,
+    depth: DepthMode,
 ) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("cici pipeline"),
@@ -1021,13 +1485,7 @@ fn create_pipeline(
             polygon_mode: wgpu::PolygonMode::Fill,
             conservative: false,
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: depth_state(depth),
         multisample: wgpu::MultisampleState {
             count: sample_count,
             ..Default::default()
@@ -1046,6 +1504,67 @@ fn create_pipeline(
         cache: None,
     })
 }
+
+fn create_sprite_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    sample_count: u32,
+    depth: DepthMode,
+    entry: &str,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("cici sprite pipeline"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: SPRITE_BYTES,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &SPRITE_ATTRS,
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: depth_state(depth),
+        multisample: wgpu::MultisampleState {
+            count: sample_count,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+const SPRITE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    0 => Float32x2,
+    1 => Float32x2,
+    2 => Float32x2,
+    3 => Float32x2,
+    4 => Float32x4,
+    5 => Float32,
+    6 => Float32x4,
+];
 
 const ATTRIBUTES: [wgpu::VertexAttribute; 14] = wgpu::vertex_attr_array![
     0 => Float32x2,
@@ -1137,9 +1656,19 @@ fn create_msaa_view(
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn make_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {    device.create_buffer(&wgpu::BufferDescriptor {
+fn make_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cici instances"),
         size: capacity.max(1) as u64 * INSTANCE_BYTES,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn make_sprite_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cici sprites"),
+        size: capacity.max(1) as u64 * SPRITE_BYTES,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })

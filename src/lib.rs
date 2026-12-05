@@ -104,6 +104,7 @@
 #[cfg(not(target_family = "wasm"))]
 mod app;
 mod api;
+mod atlas;
 mod audio;
 mod camera;
 mod camera3d;
@@ -140,6 +141,7 @@ pub use app::{
 #[cfg(target_os = "android")]
 pub use app::{run_android, run_android_graphics, run_state_android, run_state_android_graphics};
 pub use api::*;
+pub use atlas::{AtlasBuilder, TextureAtlas};
 pub use audio::{master_volume, set_master_volume, Audio, Music, MusicParams, Sound};
 pub use camera::Camera2D;
 pub use camera3d::Camera3D;

@@ -29,6 +29,22 @@ let image = Image::from_bytes(&png_bytes)?;
 let texture = texture_from_image(&image);
 ```
 
+## 纹理图集
+
+把多张小图打包到一张纹理，可以显著减少批次与状态切换：
+
+```rust
+let mut builder = AtlasBuilder::new(1024, 1024);
+let player = builder.add(&player_image)?;
+let enemy = builder.add(&enemy_image)?;
+let atlas = builder.build()?;
+
+atlas.draw(player, 40.0, 40.0, WHITE);
+atlas.draw(enemy, 120.0, 40.0, WHITE);
+```
+
+`AtlasBuilder` 使用简单货架打包，带 1px 间距；空间不足时 `add` 返回 `None`。
+
 ## 过滤器与包裹
 
 ```rust

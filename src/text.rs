@@ -5,7 +5,7 @@ use fontdue::{Font as FdFont, FontSettings};
 
 use crate::color::Color;
 use crate::math::{Vec2, ViewTransform};
-use crate::renderer::{GpuTexture, Instance, Renderer, KIND_TEXTURE};
+use crate::renderer::{GpuTexture, Instance, Renderer, SpriteInstance, KIND_TEXTURE};
 use crate::{msg, Result};
 
 const ATLAS_SIZE: u32 = 2048;
@@ -76,6 +76,23 @@ pub(crate) struct Font {
     data: FdFont,
     atlas: GlyphAtlas,
     glyphs: HashMap<(char, u32), CachedGlyph>,
+    layouts: HashMap<TextKey, Arc<Vec<CachedPlacement>>>,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct TextKey {
+    text: String,
+    px: u32,
+    aspect: u32,
+    spacing: u32,
+}
+
+struct CachedPlacement {
+    center: Vec2,
+    size: Vec2,
+    uv0: [f32; 2],
+    uv1: [f32; 2],
+    texture: Arc<GpuTexture>,
 }
 
 impl Font {
@@ -86,6 +103,7 @@ impl Font {
             data,
             atlas: GlyphAtlas::new(renderer),
             glyphs: HashMap::new(),
+            layouts: HashMap::new(),
         })
     }
 
@@ -136,6 +154,7 @@ impl Font {
             if placed.is_none() {
                 self.atlas = GlyphAtlas::new(renderer);
                 self.glyphs.clear();
+                self.layouts.clear();
                 placed = self.atlas.alloc(width, height);
             }
 
@@ -172,6 +191,65 @@ impl Font {
         self.glyphs.get(&key)
     }
 
+    fn layout(
+        &mut self,
+        renderer: &mut Renderer,
+        text: &str,
+        px: f32,
+        aspect: f32,
+        letter_spacing: f32,
+    ) -> Option<Arc<Vec<CachedPlacement>>> {
+        let key = TextKey {
+            text: text.to_owned(),
+            px: px as u32,
+            aspect: aspect.to_bits(),
+            spacing: letter_spacing.to_bits(),
+        };
+        if let Some(cached) = self.layouts.get(&key) {
+            return Some(cached.clone());
+        }
+        if self.layouts.len() > 256 {
+            self.layouts.clear();
+        }
+        let line_metrics = self.data.horizontal_line_metrics(px)?;
+        let mut baseline = line_metrics.ascent;
+        let mut placements = Vec::new();
+        for line in text.split('\n') {
+            let mut pen = 0.0;
+            for ch in line.chars() {
+                if ch == '\r' {
+                    continue;
+                }
+                if ch == '\t' {
+                    pen += self.advance(' ', px) * 4.0 * aspect + letter_spacing;
+                    continue;
+                }
+                match self.glyph(renderer, ch, px) {
+                    Some(g) => {
+                        if g.width > 0.0 && g.height > 0.0 {
+                            placements.push(CachedPlacement {
+                                center: Vec2::new(
+                                    pen + g.xmin * aspect + g.width * aspect * 0.5,
+                                    baseline - g.ymin - g.height * 0.5,
+                                ),
+                                size: Vec2::new(g.width * aspect, g.height),
+                                uv0: g.uv0,
+                                uv1: g.uv1,
+                                texture: g.texture.clone(),
+                            });
+                        }
+                        pen += g.advance * aspect + letter_spacing;
+                    }
+                    None => pen += px * 0.5 * aspect + letter_spacing,
+                }
+            }
+            baseline += line_metrics.new_line_size;
+        }
+        let placements = Arc::new(placements);
+        self.layouts.insert(key, placements.clone());
+        Some(placements)
+    }
+
     pub(crate) fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -186,73 +264,73 @@ impl Font {
         view: ViewTransform,
         clip: [f32; 4],
         depth: f32,
+        sprite: bool,
+        cull: Option<(f32, f32)>,
     ) {
         let px = size.max(1.0).round();
-        let line_metrics = match self.data.horizontal_line_metrics(px) {
-            Some(m) => m,
-            None => return,
+        let Some(placements) = self.layout(renderer, text, px, aspect, letter_spacing) else {
+            return;
         };
-        let mut baseline = y + line_metrics.ascent;
         let color = color.to_array();
 
-        for line in text.split('\n') {
-            let mut pen = 0.0;
-            for ch in line.chars() {
-                if ch == '\r' {
+        for placement in placements.iter() {
+            let local = placement.center;
+            let center = if rotation == 0.0 {
+                view.point(Vec2::new(x, y) + local)
+            } else {
+                let cs = rotation.cos();
+                let sn = rotation.sin();
+                let rotated = Vec2::new(
+                    local.x * cs - local.y * sn,
+                    local.x * sn + local.y * cs,
+                );
+                view.point(Vec2::new(x, y) + rotated)
+            };
+            let glyph_size = view.size(placement.size);
+            if let Some((screen_w, screen_h)) = cull {
+                let half = glyph_size * 0.5;
+                if center.x + half.x < -1.0
+                    || center.x - half.x > screen_w + 1.0
+                    || center.y + half.y < -1.0
+                    || center.y - half.y > screen_h + 1.0
+                {
                     continue;
-                }
-                if ch == '\t' {
-                    pen += self.advance(' ', px) * 4.0 * aspect + letter_spacing;
-                    continue;
-                }
-
-                match self.glyph(renderer, ch, px) {
-                    Some(g) => {
-                        if g.width > 0.0 && g.height > 0.0 {
-                            let gx = pen + g.xmin * aspect;
-                            let gy = baseline - g.ymin - g.height;
-                            let local = Vec2::new(
-                                gx + g.width * aspect * 0.5 - x,
-                                gy + g.height * 0.5 - y,
-                            );
-                            let center = if rotation == 0.0 {
-                                view.point(Vec2::new(x, y) + local)
-                            } else {
-                                let cs = rotation.cos();
-                                let sn = rotation.sin();
-                                let rotated = Vec2::new(
-                                    local.x * cs - local.y * sn,
-                                    local.x * sn + local.y * cs,
-                                );
-                                view.point(Vec2::new(x, y) + rotated)
-                            };
-                            let glyph_size = view.size(Vec2::new(g.width * aspect, g.height));
-                            renderer.push(
-                                &g.texture,
-                                Instance {
-                                    center: center.to_array(),
-                                    size: glyph_size.to_array(),
-                                    uv0: g.uv0,
-                                    uv1: g.uv1,
-                                    color,
-                                    radius: 0.0,
-                                    kind: KIND_TEXTURE,
-                                    border: 0.0,
-                                    rotation: rotation + view.rotation,
-                                    clip,
-                                    depth,
-                                    tri_uv0: [0.0, 0.0],
-                                    tri_uv1: [0.0, 0.0],
-                                    tri_uv2: [0.0, 0.0],
-                                },
-                            );
-                        }
-                        pen += g.advance * aspect + letter_spacing;
-                    }
-                    None => pen += px * 0.5 * aspect + letter_spacing,
                 }
             }
-            baseline += line_metrics.new_line_size;
+            if sprite {
+                renderer.push_sprite(
+                    &placement.texture,
+                    SpriteInstance::new(
+                        center.to_array(),
+                        glyph_size.to_array(),
+                        placement.uv0,
+                        placement.uv1,
+                        color,
+                        rotation + view.rotation,
+                        clip,
+                    ),
+                );
+            } else {
+                renderer.push(
+                    &placement.texture,
+                    Instance {
+                        center: center.to_array(),
+                        size: glyph_size.to_array(),
+                        uv0: placement.uv0,
+                        uv1: placement.uv1,
+                        color,
+                        radius: 0.0,
+                        kind: KIND_TEXTURE,
+                        border: 0.0,
+                        rotation: rotation + view.rotation,
+                        clip,
+                        depth,
+                        tri_uv0: [0.0, 0.0],
+                        tri_uv1: [0.0, 0.0],
+                        tri_uv2: [0.0, 0.0],
+                    },
+                );
+            }
         }
     }
 

@@ -103,6 +103,16 @@ rt.height();
 rt.size();
 ```
 
+## TextureAtlas
+
+```rust
+let mut builder = AtlasBuilder::new(1024, 1024);
+let region = builder.add(&image)?;
+let atlas = builder.build()?;
+atlas.draw(region, x, y, WHITE);
+atlas.texture();
+```
+
 ## Image
 
 ```rust
@@ -184,6 +194,7 @@ Config::default()
     .with_size(1280, 720)
     .with_antialiasing(AntiAliasing::Msaa4)
     .with_pixel_perfect(true)
+    .with_culling(true)
     .with_backend(Backend::Vulkan);
 
 pub type Error = Box<dyn std::error::Error + Send + Sync + 'static>;

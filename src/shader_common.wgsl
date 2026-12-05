@@ -61,13 +61,17 @@ fn corner(vi: u32) -> vec2<f32> {
 fn vs_main(input: VsIn) -> VsOut {
     let c = corner(input.vi);
     let local = (c - vec2<f32>(0.5, 0.5)) * input.size;
-    let cs = cos(input.rotation);
-    let sn = sin(input.rotation);
-    let rotated = vec2<f32>(
-        local.x * cs - local.y * sn,
-        local.x * sn + local.y * cs,
-    );
-    let world = input.center + rotated;
+    var world = input.center;
+    if (input.rotation != 0.0) {
+        let cs = cos(input.rotation);
+        let sn = sin(input.rotation);
+        world += vec2<f32>(
+            local.x * cs - local.y * sn,
+            local.x * sn + local.y * cs,
+        );
+    } else {
+        world += local;
+    }
 
     var output: VsOut;
     output.pos = vec4<f32>(

@@ -14,8 +14,8 @@ use crate::input::{InputState, Key, MouseButton};
 use crate::material::Material;
 use crate::math::{Rect, Vec2, Vec3, ViewTransform};
 use crate::renderer::{
-    Globals, Instance, Renderer, KIND_CIRCLE, KIND_ELLIPSE, KIND_ROUND_RECT, KIND_TEXTURE,
-    KIND_TEXTURED_TRIANGLE, KIND_TRIANGLE,
+    Globals, Instance, Renderer, SpriteInstance, KIND_CIRCLE, KIND_ELLIPSE, KIND_ROUND_RECT,
+    KIND_TEXTURE, KIND_TEXTURED_TRIANGLE, KIND_TRIANGLE,
 };
 use crate::text::{Font, FontId};
 use crate::texture::{RenderTarget, Texture2D};
@@ -78,6 +78,7 @@ pub struct Graphics {
     clear_color: Color,
     sdf_aa: bool,
     pixel_perfect: bool,
+    culling: bool,
     fonts: Vec<Font>,
     default_font: Option<FontId>,
     warned_no_font: bool,
@@ -135,6 +136,7 @@ impl Graphics {
             clear_color: config.clear_color,
             sdf_aa: config.anti_aliasing.sdf_enabled(),
             pixel_perfect: config.pixel_perfect,
+            culling: config.culling,
             fonts,
             default_font,
             warned_no_font: false,
@@ -224,6 +226,32 @@ impl Graphics {
         self.view
     }
 
+    #[inline]
+    fn visible_aabb(&self, center: Vec2, half: Vec2) -> bool {
+        !self.culling
+            || (center.x + half.x >= -1.0
+                && center.x - half.x <= self.screen_w + 1.0
+                && center.y + half.y >= -1.0
+                && center.y - half.y <= self.screen_h + 1.0)
+    }
+
+    #[inline]
+    fn visible_rotated(&self, center: Vec2, size: Vec2, rotation: f32) -> bool {
+        if !self.culling {
+            return true;
+        }
+        if rotation == 0.0 {
+            return self.visible_aabb(center, size * 0.5);
+        }
+        let cs = rotation.cos().abs();
+        let sn = rotation.sin().abs();
+        let half = Vec2::new(
+            (size.x * cs + size.y * sn) * 0.5,
+            (size.x * sn + size.y * cs) * 0.5,
+        );
+        self.visible_aabb(center, half)
+    }
+
     fn update_view(&mut self) {
         self.view = match &self.camera {
             None => ViewTransform::IDENTITY,
@@ -250,16 +278,48 @@ impl Graphics {
         color: Color,
     ) {
         let view = self.view_transform();
+        let center = view.point(center);
+        let size = view.size(size);
+        let rotation = rotation + view.rotation;
+        if !self.visible_rotated(center, size, rotation) {
+            return;
+        }
+        if kind == KIND_ROUND_RECT
+            && radius == 0.0
+            && border == 0.0
+            && rotation == 0.0
+            && !self.renderer.depth_mode()
+            && self.material.is_none()
+        {
+            let left = center.x - size.x * 0.5;
+            let top = center.y - size.y * 0.5;
+            if left.fract() == 0.0
+                && top.fract() == 0.0
+                && size.x.fract() == 0.0
+                && size.y.fract() == 0.0
+            {
+                self.renderer.push_solid_sprite(SpriteInstance::new(
+                    center.to_array(),
+                    size.to_array(),
+                    [0.0, 0.0],
+                    [1.0, 1.0],
+                    color.to_array(),
+                    0.0,
+                    self.clip,
+                ));
+                return;
+            }
+        }
         self.renderer.push_solid(Instance {
-            center: view.point(center).to_array(),
-            size: view.size(size).to_array(),
+            center: center.to_array(),
+            size: size.to_array(),
             uv0: [0.0, 0.0],
             uv1: [1.0, 1.0],
             color: color.to_array(),
             radius: radius * view.scale,
             kind,
             border: border * view.scale,
-            rotation: rotation + view.rotation,
+            rotation,
             clip: self.clip,
             depth: self.depth,
             tri_uv0: [0.0, 0.0],
@@ -305,10 +365,12 @@ impl Graphics {
             return;
         }
         self.clip = self.rect_to_ndc(x, y, w, h);
+        self.renderer.set_clip_enabled(true);
     }
 
     pub fn clear_scissor(&mut self) {
         self.clip = [-1.0, -1.0, 1.0, 1.0];
+        self.renderer.set_clip_enabled(false);
     }
 
     pub fn set_viewport(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -357,12 +419,14 @@ impl Graphics {
         self.camera3d = None;
         self.depth = 0.0;
         self.update_view();
+        self.renderer.set_depth_mode(false);
     }
 
     pub fn set_camera_3d(&mut self, camera: Camera3D) {
         self.camera3d = Some(camera);
         self.camera = None;
         self.update_view();
+        self.renderer.set_depth_mode(true);
     }
 
     pub fn camera_3d(&self) -> Option<&Camera3D> {
@@ -375,6 +439,7 @@ impl Graphics {
         self.camera3d = None;
         self.depth = 0.0;
         self.update_view();
+        self.renderer.set_depth_mode(false);
     }
 
     pub fn camera(&self) -> Option<&Camera2D> {
@@ -818,6 +883,9 @@ impl Graphics {
             ((max_x - min_x) * 0.5).max(0.0001),
             ((max_y - min_y) * 0.5).max(0.0001),
         );
+        if !self.visible_aabb(center, half) {
+            return;
+        }
         let p0 = (a - center) / half;
         let p1 = (b - center) / half;
         let p2 = (c - center) / half;
@@ -1400,6 +1468,8 @@ impl Graphics {
         let image = self.renderer.read_texture(&target)?;
 
         let texture = Texture2D(target);
+        let previous_depth = self.renderer.depth_mode();
+        self.renderer.set_depth_mode(false);
         self.renderer.push(
             &texture.0,
             Instance {
@@ -1419,6 +1489,7 @@ impl Graphics {
                 tri_uv2: [0.0, 0.0],
             },
         );
+        self.renderer.set_depth_mode(previous_depth);
         Ok(image)
     }
 
@@ -1553,6 +1624,24 @@ impl Graphics {
         let view = self.view_transform();
         let center = view.point(center_world);
         let size = view.size(size);
+        if !self.visible_rotated(center, size, rotation + view.rotation) {
+            return;
+        }
+        if !self.renderer.depth_mode() && self.material.is_none() {
+            self.renderer.push_sprite(
+                &texture.0,
+                SpriteInstance::new(
+                    center.to_array(),
+                    size.to_array(),
+                    [u0, v0],
+                    [u1, v1],
+                    color.to_array(),
+                    rotation + view.rotation,
+                    self.clip,
+                ),
+            );
+            return;
+        }
         self.renderer.push(
             &texture.0,
             Instance {
@@ -1647,6 +1736,7 @@ impl Graphics {
             }
         };
         let view = self.view_transform();
+        let sprite = !self.renderer.depth_mode() && self.material.is_none();
         if let Some(font) = self.fonts.get_mut(id.0) {
             font.draw(
                 &mut self.renderer,
@@ -1661,6 +1751,8 @@ impl Graphics {
                 view,
                 self.clip,
                 self.depth,
+                sprite,
+                self.culling.then_some((self.screen_w, self.screen_h)),
             );
         }
     }
