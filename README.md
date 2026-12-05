@@ -181,6 +181,7 @@ sudo apt install pkg-config libxkbcommon-dev libwayland-dev libasound2-dev
 
 ## 文档
 
+- [在线文档](https://chcat1320.github.io/cici/)
 - [快速开始](docs/guide/getting-started.md)
 - [示例与截图](docs/guide/examples.md)
 - [API 速查](docs/api/graphics.md)
