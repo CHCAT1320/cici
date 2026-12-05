@@ -147,7 +147,7 @@ cargo run --example audio
 | `input` | 键鼠、滚轮、修饰键 |
 | `camera` | 2D 相机平移/缩放/旋转、世界层与 HUD 层 |
 | `bunnies` | 15000 个精灵的批处理性能演示 |
-| `audio` | sasa 音频：程序生成的 WAV、Sfx、Music、延迟显示 |
+| `audio` | 音频：程序生成的 WAV、音效、音乐、延迟显示 |
 
 ## 接下来
 
@@ -156,4 +156,7 @@ cargo run --example audio
 - [Material](/guide/material)
 - [即时 UI](/guide/ui)
 - [3D](/guide/3d)
-- [系统与进阶](/guide/advanced)
+- [资源管理](/guide/resources)
+- [异步与协程](/guide/async)
+- [窗口与系统](/guide/window)
+- [网络](/guide/networking)

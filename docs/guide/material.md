@@ -1,6 +1,6 @@
 # Material 自定义着色器
 
-`Material` 用一段 WGSL fragment 为 cici 的 2D 批处理渲染增加自定义效果。它可以使用 `VsOut`、全局 uniform `g`、纹理 `tex`、采样器 `samp` 和内置 SDF 辅助函数。
+`Material` 用一段 WGSL fragment 为 cici 的 2D 绘制增加自定义效果。它可以使用 `VsOut`、全局 uniform `g`、纹理 `tex`、采样器 `samp` 和内置 SDF 辅助函数。
 
 ```rust
 let fragment = r#"
@@ -58,3 +58,5 @@ let spirv = cici::shader::glsl_to_spirv(
 - 原生后端还能通过 wgpu 的 `create_shader_module_passthrough` 直接使用 SPIR-V / HLSL / MetalLib（unsafe，且不跨平台）。
 - HLSL 仅适合 D3D12，MetalLib 仅适合 Metal；WebGPU 目标必须使用 WGSL。
 - cici 不内置 GLSL 的 Material 接口，因为 GLSL 与 WGSL 的绑定模型不能直接复用同一套绘制接口。
+
+更多转换细节见 [着色器语言](/api/shader)。

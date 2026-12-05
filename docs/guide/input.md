@@ -92,3 +92,32 @@ fn main() {
 ## 焦点与暂停
 
 窗口失去焦点时会清空按键与鼠标状态，避免“卡键”。窗口最小化或被遮挡时渲染仍会继续，逻辑与计时不受影响。
+
+## 触摸
+
+```rust
+for touch in touches() {
+    // touch.id: u64, touch.phase: TouchPhase, touch.position: Vec2
+}
+if let Some(pos) = touch_position(0) {
+    draw_circle(pos.x, pos.y, 24.0, ORANGE);
+}
+```
+
+`touches()` 返回本帧的触摸事件列表，帧末清空；`touch_position(id)` 返回该指最近的位置。
+
+## 按键列表与诊断
+
+```rust
+let held = keys_down();
+let pressed = keys_pressed();
+let last = last_key_pressed();
+if super_down() { /* ... */ }
+
+println!(
+    "draw calls={} batches={} instances={} fps={}",
+    draw_calls(), batch_count(), instance_count(), fps()
+);
+```
+
+`with_input(|input| ...)` 可以访问完整 `InputState`。

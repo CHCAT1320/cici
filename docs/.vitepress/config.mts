@@ -3,7 +3,7 @@ import { defineConfig } from 'vitepress'
 export default defineConfig({
   lang: 'zh-CN',
   title: 'cici',
-  description: '简单、强力、跨平台的 Rust 2D 游戏库，基于 wgpu 与 sasa。',
+  description: '简单、强力、跨平台的 Rust 2D 游戏库。',
   lastUpdated: true,
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/logo.svg' }]
@@ -31,25 +31,38 @@ export default defineConfig({
           ]
         },
         {
-          text: '核心功能',
+          text: '基础',
           items: [
             { text: '渲染与绘制', link: '/guide/rendering' },
             { text: '纹理与图像', link: '/guide/textures' },
-            { text: 'Material', link: '/guide/material' },
             { text: '文本', link: '/guide/text' },
             { text: '输入', link: '/guide/input' },
             { text: '相机', link: '/guide/camera' },
+            { text: '音频', link: '/guide/audio' }
+          ]
+        },
+        {
+          text: '进阶',
+          items: [
+            { text: 'Material 与着色器', link: '/guide/material' },
+            { text: '即时 UI', link: '/guide/ui' },
             { text: '3D', link: '/guide/3d' },
-            { text: '音频', link: '/guide/audio' },
-            { text: '即时 UI', link: '/guide/ui' }
+            { text: '资源管理', link: '/guide/resources' },
+            { text: '异步与协程', link: '/guide/async' },
+            { text: '窗口与系统', link: '/guide/window' },
+            { text: '网络', link: '/guide/networking' }
           ]
         },
         {
           text: '平台',
           items: [
             { text: 'WebGPU / WASM', link: '/guide/web' },
-            { text: '跨平台与后端', link: '/guide/platforms' },
-            { text: '系统与进阶', link: '/guide/advanced' },
+            { text: '跨平台与后端', link: '/guide/platforms' }
+          ]
+        },
+        {
+          text: '帮助',
+          items: [
             { text: '常见问题', link: '/guide/faq' }
           ]
         }
@@ -60,6 +73,7 @@ export default defineConfig({
           items: [
             { text: 'Graphics 速查', link: '/api/graphics' },
             { text: '类型与数学', link: '/api/types' },
+            { text: '着色器语言', link: '/api/shader' },
             { text: 'wgpu 互操作', link: '/api/wgpu' }
           ]
         }
@@ -97,7 +111,7 @@ export default defineConfig({
       text: '最后更新于'
     },
     footer: {
-      message: '基于 wgpu 与 sasa 构建',
+      message: '简单、强力、跨平台的 2D 游戏库',
       copyright: 'MIT OR Apache-2.0'
     }
   }

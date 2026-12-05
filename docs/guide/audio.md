@@ -69,9 +69,23 @@ bgm.set_volume(0.6)?;
 | `playback_rate` | `1.0` | 播放速率 |
 | `command_buffer_size` | `16` | 控制命令缓冲大小 |
 
+## 总音量与变调
+
+```rust
+set_master_volume(0.8);
+let volume = master_volume();
+
+let mut music = load_music_with("assets/bgm.ogg", MusicParams {
+    playback_rate: 1.25, // 载入时变调/变速
+    ..Default::default()
+})?;
+```
+
+`Music::set_volume` 与音效 `play_volume` 会乘以总音量；`playback_rate` 在载入时生效。
+
 ## 支持格式
 
-sasa 通过 symphonia 解码：**WAV / MP3 / AAC / FLAC / OGG**。纹理加载（`load_texture_from_bytes`）只支持 PNG / JPEG。
+支持 **WAV / MP3 / AAC / FLAC / OGG**。纹理加载支持 **PNG / JPEG / GIF / BMP / TGA / WebP / TIFF**。
 
 ## 设备恢复
 
@@ -97,8 +111,8 @@ cargo run --example audio
 
 - 浏览器受自动播放策略限制：音频需要在用户交互之后启动。音频仍是惰性初始化，可在第一次点击/按键后加载并播放。
 - Web 端没有文件系统，使用 `load_sound_from_bytes` / `load_music_from_bytes`；字节可由 `fetch` 等方式获得后传入。
-- Android 使用 cpal 的 Android 后端（AAudio），入口请使用 `run_android`。
-- iOS 使用 cpal 的 CoreAudio 后端，通过 staticlib 入口调用 `run`。
+- Android 使用 AAudio 后端，入口请使用 `run_android`。
+- iOS 使用 CoreAudio 后端，通过静态库入口调用 `run`。
 
 ::: warning 依赖授权
 使用音频依赖前，请确认其上游授权。

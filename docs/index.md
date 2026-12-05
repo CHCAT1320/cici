@@ -24,7 +24,7 @@ features:
   - title: 极简 API
     details: 一个 cici::run 加一个闭包即可开局；需要状态时用 run_state；绘制、输入、时间、相机、音频都有全局函数。
   - title: 低延迟音频
-    details: 集成 sasa + cpal + symphonia，支持 WAV / MP3 / AAC / FLAC / OGG，Sfx 与 Music 开箱即用。
+    details: 内置低延迟音频，支持 WAV / MP3 / AAC / FLAC / OGG，音效与音乐开箱即用。
   - title: 跨平台
     details: 桌面三平台、浏览器 wasm32、Android 均已支持；iOS 支持静态库接入。
   - title: 纹理、离屏与截图

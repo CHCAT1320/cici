@@ -2,14 +2,14 @@
 
 ## 支持矩阵
 
-| 平台 | 渲染后端 | 窗口/输入 | 音频 | 状态 |
-| --- | --- | --- | --- | --- |
-| Windows | DirectX 12 / Vulkan / OpenGL | winit | cpal (WASAPI) | 实机验证 |
-| Linux | Vulkan / OpenGL (X11 / Wayland) | winit | cpal (ALSA) | 支持 |
-| macOS | Metal | winit | cpal (CoreAudio) | 支持 |
-| 浏览器 wasm32 | WebGPU，回退 WebGL | winit web | cpal (WebAudio) | 支持 |
-| Android | Vulkan / OpenGL ES | winit + android-activity | cpal (AAudio) | 支持 |
-| iOS | Metal | winit iOS | cpal (CoreAudio) | staticlib 接入 |
+| 平台 | 图形后端 | 音频 | 状态 |
+| --- | --- | --- | --- |
+| Windows | DirectX 12 / Vulkan / OpenGL | WASAPI | 支持 |
+| Linux | Vulkan / OpenGL (X11 / Wayland) | ALSA | 支持 |
+| macOS | Metal | CoreAudio | 支持 |
+| 浏览器 wasm32 | WebGPU，回退 WebGL | WebAudio | 支持 |
+| Android | Vulkan / OpenGL ES | AAudio | 支持 |
+| iOS | Metal | CoreAudio | 静态库接入 |
 
 后端由 `Backend::Auto` 自动选择，也可以用 `Config::with_backend` 固定：
 
@@ -77,7 +77,7 @@ pub extern "C" fn start_winit_app() {
 }
 ```
 
-在 Xcode 工程中调用该入口（winit 的 `start_winit_app` 模式）。`Suspended` / `Resumed` 会触发设备重建。
+在 Xcode 工程中调用该入口；切到后台/回到前台会自动处理图形资源。
 
 ## 坐标与 DPI
 
