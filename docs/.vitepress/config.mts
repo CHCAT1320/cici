@@ -1,12 +1,15 @@
 import { defineConfig } from 'vitepress'
 
+const base = (process.env.DOCS_BASE || '/').replace(/\/+$/, '') + '/'
+
 export default defineConfig({
+  base,
   lang: 'zh-CN',
   title: 'cici',
   description: '简单、强力、跨平台的 Rust 2D 游戏库。',
   lastUpdated: true,
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/logo.svg' }]
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }]
   ],
   themeConfig: {
     logo: '/logo.svg',
