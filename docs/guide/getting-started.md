@@ -85,6 +85,46 @@ fn main() {
 
 状态版同样有 `run_state_with(config, state, ...)`，在需要自定义窗口时使用。绘制、输入、纹理、字体、音频都提供了全局函数；只有需要原始 `&mut Graphics` 时才用 `run_graphics` / `run_graphics_with` / `run_state_graphics` / `run_state_graphics_with`。
 
+## 异步写法
+
+如果想像 macroquad 一样写 `async fn main`：
+
+```rust
+use cici::*;
+
+#[cici::main("my game")]
+async fn main() {
+    loop {
+        clear_background(BLACK);
+        next_frame().await;
+    }
+}
+```
+
+也可以在普通 `run` 中启动协程：
+
+```rust
+use cici::*;
+
+fn main() {
+    let mut started = false;
+
+    cici::run(move || {
+        if !started {
+            started = true;
+            coroutine::start(async {
+                loop {
+                    clear_background(BLACK);
+                    next_frame().await;
+                }
+            });
+        }
+    });
+}
+```
+
+两种写法的完整说明见 [异步与协程](/guide/async)。
+
 ## 常用配置
 
 ```rust
